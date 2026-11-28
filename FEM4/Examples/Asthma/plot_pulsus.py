@@ -60,8 +60,11 @@ a.text(19.7, 10.3, "10 mmHg: classical bedside threshold", fontsize=8, color="#d
 for row in f:
     a.plot(row["Ppl_swing_mmHg"], row["pulsus_envelope_mmHg"], "o", color="#3182bd")
     a.plot(row["Ppl_swing_mmHg"], row["pulsus_mmHg"], "s", color="#9ecae1", ms=5)
+    # labels go left of points that have a neighbour just to their right
+    left = row["run"] in ("cpap5", "salbutamol_heliox")
     a.annotate(lab[row["run"]], (row["Ppl_swing_mmHg"], row["pulsus_envelope_mmHg"]), fontsize=7,
-               xytext=(4, 3), textcoords="offset points")
+               xytext=(-4 if left else 4, 3), textcoords="offset points",
+               ha="right" if left else "left")
 a.plot([], [], "o", color="#3182bd", label="envelope (mean by phase)")
 a.plot([], [], "s", color="#9ecae1", label="bedside (max - min within a breath)")
 a.set_xlim(0, 20); a.set_ylim(0, 12)
@@ -79,7 +82,8 @@ a.bar(xs - 0.2, m["pulsus_envelope_mmHg"], 0.4, color="#3182bd", label="pulsus, 
 a.bar(xs + 0.2, m["PPV_pct"], 0.4, color="#fdae6b", label="pulse pressure variation (%)")
 a.set_xticks(xs); a.set_xticklabels([mlab[n] for n in m["mechanism"]], fontsize=7, rotation=25, ha="right")
 a.set_title("Asthma: what causes it (each mechanism switched off)")
-a.legend(fontsize=8)
+a.set_ylim(0, 1.3 * max(m["pulsus_envelope_mmHg"].max(), m["PPV_pct"].max()))
+a.legend(fontsize=8, loc="upper left")
 
 fig.tight_layout()
 fig.savefig(f"{d}/pulsus.png", dpi=110)
