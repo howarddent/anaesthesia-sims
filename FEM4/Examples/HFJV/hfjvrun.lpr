@@ -39,6 +39,13 @@ program hfjvrun;
            Pascal by newVM alone: real shift-invert Arnoldi about
            -2 pi <Hz> and EigDecompose on the Hessenberg matrix; no files,
            no Python; --krylov as above),
+           --freq=<file> (only write the frequency analysis HFJVView's
+           second tab shows, up to --fmax=<per min> (600): the impedance
+           of the thorax's rib cage, of the abdomen, of the chest wall and
+           of the respiratory system every 10 /min, their resonances and
+           damping ratios, and the coupled system's modes from shift-invert
+           Arnoldi about one real and four imaginary shifts; --krylov as
+           above; see FreqFile),
            --rua=<cmH2O/(L/s)> (1.0) and --kua=<cmH2O/(L/s)^2> (1.0), the
            upper airway's laminar and turbulent loss (--kua=0 --rua=2 is
            the earlier linear model), --glottis=<cm2> (0.8, the
@@ -820,6 +827,413 @@ begin
          IfThen(res < 1e-6, '', '  (not converged)')]));
 end;
 
+{ ---- Frequency analysis of the thorax and the abdomen (--freq) ---- }
+
+type
+  TFreqMode = record
+    lr, li : Double;                 // the eigenvalue, 1/s
+    fn, fd, zeta, res : Double;
+    Vw, Vd, Vrc, share : Double;     // mL per mm of peak surface displacement; wall %
+  end;
+
+var
+  FreqModes : array of TFreqMode;
+  NFreqModes : Integer;
+
+procedure AddFreqMode(const M : TFreqMode);
+// one entry per eigenvalue: a mode found from two shifts keeps the better residual
+var
+  i : Integer;
+  d : Double;
+begin
+  for i := 0 to NFreqModes - 1 do
+  begin
+    d := Sqrt(Sqr(FreqModes[i].lr - M.lr) + Sqr(FreqModes[i].li - M.li));
+    if d <= 1e-5 * Max(1, Sqrt(Sqr(M.lr) + Sqr(M.li))) then
+    begin
+      if M.res < FreqModes[i].res then FreqModes[i] := M;
+      Exit;
+    end;
+  end;
+  if NFreqModes >= Length(FreqModes) then SetLength(FreqModes, 2 * NFreqModes + 64);
+  FreqModes[NFreqModes] := M;
+  Inc(NFreqModes);
+end;
+
+procedure ShiftModes(Sigma, W0 : Double; m : Integer; fmax : Double);
+// The modes of E x' = A x nearest the shift s = Sigma (real, W0 = 0) or
+// s = i W0 (Sigma = 0), by shift-invert Arnoldi on OP = (s E - A)^-1 E with
+// newVMsparse's PARDISO factorisation, as EigVM and KrylovFile do. OP's Ritz
+// values nu give lambda = s - 1/nu. The small eigenproblem is newVM's
+// EigDecompose: on the real m x m Hessenberg matrix for a real shift, and for
+// a complex one on the real 2m x 2m form [[Hr, -Hi], [Hi, Hr]], whose
+// eigenvectors (a; b) with b = -i a are H's (the others are conj(H)'s).
+// Converged modes (residual below 1e-6) up to fmax go to FreqModes.
+var
+  Cplx : Boolean;
+  LU : TPardisoFactor;
+  N, j, i, k, pass, q, nm, eb, nsel, c : Integer;
+  Vr, Vi : array of TDoubleArray;
+  wr, wi : TDoubleArray;
+  Hr, Hi, Hbig, Vmr, Vmi, Yr, Yi, Xr, Xi, xc, yc, Axr, Axi, Exr, Exi : TVMobj;
+  Ev, Evec : TVMobjZ;
+  Sel : TIntegerArray;
+  nu, za, zb : TComplex16;
+  cr, ci, nrm, d, lr, li, rr, ra, smax, a2, aw, er, ei, ri, na, nb : Double;
+  vwr, vwi, vdr, vdi : Double;
+  ww, wd : TDoubleArray;
+  Md : TFreqMode;
+  procedure ApplyOp(const xr_, xi_ : TDoubleArray; var yr_, yi_ : TDoubleArray);
+  var
+    T, Ex, Ey, B, Xs : TVMobj;
+    p : Integer;
+  begin
+    SetLength(yr_, N); SetLength(yi_, N);
+    T := TVMobj.Create(N, 1);
+    Move(xr_[0], T.DataPtr[0], N * SizeOf(Double));
+    Ex := Sys.MulE(T);
+    if not Cplx then
+    begin
+      Xs := LU.Solve(Ex);
+      Move(Xs.DataPtr[0], yr_[0], N * SizeOf(Double));
+      for p := 0 to N - 1 do yi_[p] := 0;
+      Exit;
+    end;
+    T := TVMobj.Create(N, 1);
+    Move(xi_[0], T.DataPtr[0], N * SizeOf(Double));
+    Ey := Sys.MulE(T);
+    B := TVMobj.Create(2 * N, 1);
+    Move(Ex.DataPtr[0], B.DataPtr[0], N * SizeOf(Double));
+    Move(Ey.DataPtr[0], B.DataPtr[N], N * SizeOf(Double));
+    Xs := LU.Solve(B);
+    Move(Xs.DataPtr[0], yr_[0], N * SizeOf(Double));
+    Move(Xs.DataPtr[N], yi_[0], N * SizeOf(Double));
+  end;
+  function Norm2(const ar_, ai_ : TDoubleArray) : Double;
+  var p : Integer;
+  begin
+    Result := 0;
+    for p := 0 to N - 1 do Result := Result + Sqr(ar_[p]) + Sqr(ai_[p]);
+    Result := Sqrt(Result);
+  end;
+  function Col(const M : TVMobj; kc : Integer) : TVMobj;
+  var r : Integer;
+  begin
+    Result := TVMobj.Create(M.Rows, 1);
+    for r := 0 to M.Rows - 1 do Result.DataPtr[r] := M.DataPtr[r * M.Cols + kc];
+  end;
+begin
+  N := Sys.N;
+  Cplx := W0 <> 0;
+  if Cplx then
+  begin
+    WriteLn(Format('Modes about %.2f Hz (%.0f /min), %d vectors', [W0 / (2 * Pi), 60 * W0 / (2 * Pi), m]));
+    LU := Sys.FactorFrequency(W0);
+  end
+  else
+  begin
+    WriteLn(Format('Modes about the decay rate %.1f /s, %d vectors', [-Sigma, m]));
+    LU := Sys.FactorShift(Sigma);
+  end;
+  Hr := TVMobj.Create(m, m);
+  Hi := TVMobj.Create(m, m);
+  SetLength(Vr, m + 1); SetLength(Vi, m + 1);
+  try
+    RandSeed := 777;
+    SetLength(wr, N); SetLength(wi, N);
+    for k := 0 to N - 1 do
+    begin
+      wr[k] := Random - 0.5;
+      if Cplx then wi[k] := Random - 0.5 else wi[k] := 0;
+    end;
+    ApplyOp(wr, wi, Vr[0], Vi[0]);     // removes the algebraic (infinite) part
+    nrm := Norm2(Vr[0], Vi[0]);
+    for k := 0 to N - 1 do begin Vr[0][k] := Vr[0][k] / nrm; Vi[0][k] := Vi[0][k] / nrm; end;
+    for j := 0 to m - 1 do
+    begin
+      ApplyOp(Vr[j], Vi[j], wr, wi);
+      for pass := 1 to 2 do
+        for i := 0 to j do
+        begin
+          cr := 0; ci := 0;             // c = V_i^H w
+          for k := 0 to N - 1 do
+          begin
+            cr := cr + Vr[i][k] * wr[k] + Vi[i][k] * wi[k];
+            ci := ci + Vr[i][k] * wi[k] - Vi[i][k] * wr[k];
+          end;
+          for k := 0 to N - 1 do
+          begin
+            wr[k] := wr[k] - (cr * Vr[i][k] - ci * Vi[i][k]);
+            wi[k] := wi[k] - (cr * Vi[i][k] + ci * Vr[i][k]);
+          end;
+          Hr[i, j] := Hr[i, j] + cr; Hi[i, j] := Hi[i, j] + ci;
+        end;
+      nrm := Norm2(wr, wi);
+      if j + 1 < m then Hr[j + 1, j] := nrm;
+      SetLength(Vr[j + 1], N); SetLength(Vi[j + 1], N);
+      for k := 0 to N - 1 do begin Vr[j + 1][k] := wr[k] / nrm; Vi[j + 1][k] := wi[k] / nrm; end;
+      Write(#13'  vector ', j + 1, ' of ', m);
+    end;
+    WriteLn;
+  finally
+    LU.Free;
+  end;
+
+  // the small eigenproblem, and which of its vectors are H's
+  SetLength(Sel, 2 * m);
+  nsel := 0;
+  if Cplx then
+  begin
+    Hbig := TVMobj.Create(2 * m, 2 * m);
+    for i := 0 to m - 1 do
+      for j := 0 to m - 1 do
+      begin
+        Hbig[i, j] := Hr[i, j];         Hbig[i, m + j] := -Hi[i, j];
+        Hbig[m + i, j] := Hi[i, j];     Hbig[m + i, m + j] := Hr[i, j];
+      end;
+    EigDecompose(Hbig, Ev, Evec);
+    for k := 0 to 2 * m - 1 do
+    begin
+      na := 0; nb := 0;
+      for i := 0 to m - 1 do
+      begin
+        za := Evec[i, k]; zb := Evec[m + i, k];
+        na := na + Sqr(za.re) + Sqr(za.im);
+        nb := nb + Sqr(zb.re - za.im) + Sqr(zb.im + za.re);   // |b + i a|^2
+      end;
+      if nb <= 1e-12 * na then begin Sel[nsel] := k; Inc(nsel); end;
+    end;
+  end
+  else
+  begin
+    EigDecompose(Hr, Ev, Evec);
+    for k := 0 to m - 1 do Sel[k] := k;
+    nsel := m;
+  end;
+  if nsel = 0 then Exit;
+  Yr := TVMobj.Create(m, nsel);
+  Yi := TVMobj.Create(m, nsel);
+  for c := 0 to nsel - 1 do
+    for i := 0 to m - 1 do
+    begin
+      za := Evec[i, Sel[c]];
+      Yr[i, c] := za.re; Yi[i, c] := za.im;
+    end;
+  // Ritz vectors x = V y
+  Vmr := TVMobj.Create(N, m);
+  for k := 0 to N - 1 do
+    for j := 0 to m - 1 do Vmr.DataPtr[k * m + j] := Vr[j][k];
+  Xr := MatMult(Vmr, Yr);
+  Xi := MatMult(Vmr, Yi);
+  if Cplx then
+  begin
+    Vmi := TVMobj.Create(N, m);
+    for k := 0 to N - 1 do
+      for j := 0 to m - 1 do Vmi.DataPtr[k * m + j] := Vi[j][k];
+    Xr := Xr - MatMult(Vmi, Yi);
+    Xi := Xi + MatMult(Vmi, Yr);
+  end;
+
+  ww := F.SurfaceWeights(SurfWall);
+  wd := F.SurfaceWeights(SurfDiaphragm);
+  eb := F.EtaBase;
+  nm := F.NbMovingDofs;
+  for c := 0 to nsel - 1 do
+  begin
+    nu := Ev[Sel[c], 0];
+    d := Sqr(nu.re) + Sqr(nu.im);
+    if d = 0 then Continue;
+    lr := Sigma - nu.re / d;          // lambda = s - 1/nu
+    li := W0 + nu.im / d;
+    if (li < -1e-9) or (Sqrt(lr * lr + li * li) / (2 * Pi) > fmax) then Continue;
+    xc := Col(Xr, c); yc := Col(Xi, c);
+    Axr := Sys.MulA(xc); Axi := Sys.MulA(yc);
+    Exr := Sys.MulE(xc); Exi := Sys.MulE(yc);
+    rr := 0; ra := 0;
+    for q := 0 to N - 1 do
+    begin
+      er := Axr.DataPtr[q] - (lr * Exr.DataPtr[q] - li * Exi.DataPtr[q]);
+      ei := Axi.DataPtr[q] - (lr * Exi.DataPtr[q] + li * Exr.DataPtr[q]);
+      rr := rr + er * er + ei * ei;
+      ra := ra + Sqr(Axr.DataPtr[q]) + Sqr(Axi.DataPtr[q]);
+    end;
+    if (ra = 0) or (Sqrt(rr / ra) > 1e-6) then Continue;
+    smax := 0; a2 := 0; aw := 0;
+    vwr := 0; vwi := 0; vdr := 0; vdi := 0;
+    for q := 0 to nm - 1 do
+    begin
+      er := xc.DataPtr[eb + q]; ei := yc.DataPtr[eb + q];
+      ri := er * er + ei * ei;
+      smax := Max(smax, Sqrt(ri));
+      a2 := a2 + ri;
+      if ww[q] <> 0 then aw := aw + ri;
+      vwr := vwr + ww[q] * er; vwi := vwi + ww[q] * ei;
+      vdr := vdr + wd[q] * er; vdi := vdi + wd[q] * ei;
+    end;
+    if smax = 0 then Continue;
+    smax := smax * 1e3;               // per mm of peak surface displacement
+    Md.lr := lr; Md.li := li;
+    Md.fn := Sqrt(lr * lr + li * li) / (2 * Pi);
+    Md.fd := Max(li, 0) / (2 * Pi);
+    Md.zeta := -lr / Sqrt(lr * lr + li * li);
+    Md.res := Sqrt(rr / ra);
+    Md.Vw := 1e6 * Sqrt(vwr * vwr + vwi * vwi) / smax;
+    Md.Vd := 1e6 * Sqrt(vdr * vdr + vdi * vdi) / smax;
+    Md.Vrc := 1e6 * Sqrt(Sqr(xc.DataPtr[Th.iVrc]) + Sqr(yc.DataPtr[Th.iVrc])) / smax;
+    Md.share := 100 * aw / a2;
+    AddFreqMode(Md);
+  end;
+end;
+
+procedure FreqFile(const Fn : String; RateMax : Double; m : Integer);
+// The frequency analysis HFJVView's second tab shows, up to RateMax /min:
+//
+//  1. each compartment's impedance to the pleural pressure that drives it,
+//     every 10 /min, from one sparse solve a frequency (a unit pressure
+//     source in the lower airway): the thorax's rib cage Z = p_pl / Q_rc,
+//     the abdomen (diaphragm, contents and anterior wall) Z = p_pl / Q_di,
+//     the two in parallel (the chest wall), and the respiratory system
+//     below the jet, Zrs;
+//  2. each one's resonances: where its reactance crosses zero going up. A
+//     series fit X = w I - E / w through the two points either side gives
+//     f0 = sqrt(E / I) / 2 pi and the damping ratio zeta = R / (2 sqrt(E I));
+//  3. the coupled system's modes with f_n up to RateMax (ShiftModes, from a
+//     real shift and shifts up the imaginary axis), labelled by what moves.
+const
+  Names : array[0..3] of String = ('thorax', 'abdomen', 'chestwall', 'respiratory');
+  Titles : array[0..3] of String = ('Thorax (rib cage)', 'Abdomen (diaphragm, contents, wall)',
+    'Chest wall (the two in parallel)', 'Respiratory system below the jet');
+var
+  n, i, k, j, nres, nshow : Integer;
+  w, d, w1, w2, x1, x2, r0, Ih, Eh, f0, fmax : Double;
+  B, Zr, Xr, Xi : TVMobj;
+  Rate : TDoubleArray;
+  R, X : array[0..3] of TDoubleArray;
+  qr, qi, pr, pim, ar, ai : Double;
+  ResK : TIntegerArray;
+  ResF, ResZ, ResR : TDoubleArray;
+  Tmp : TFreqMode;
+  Lab : String;
+  Show : array of Boolean;
+  Fo : TextFile;
+  procedure CDiv(nr, ni, dr, di : Double; out cr, ci : Double);
+  var dd : Double;
+  begin
+    dd := dr * dr + di * di;
+    cr := (nr * dr + ni * di) / dd;
+    ci := (ni * dr - nr * di) / dd;
+  end;
+begin
+  n := Round(RateMax / 10);
+  fmax := RateMax / 60;
+  SetLength(Rate, n);
+  for k := 0 to 3 do begin SetLength(R[k], n); SetLength(X[k], n); end;
+  WriteLn(Format('Compartment impedances, 10 to %.0f /min:', [RateMax]));
+  for i := 0 to n - 1 do
+  begin
+    Rate[i] := 10 * (i + 1);
+    w := 2 * Pi * Rate[i] / 60;
+    B := TVMobj.Create(Sys.N, 1);
+    Zr := TVMobj.Create(Sys.N, 1);
+    B.DataPtr[Th.iQaw] := 1;
+    Sys.SolveFrequency(w, B, Zr, Xr, Xi);
+    pr := Xr.DataPtr[Th.iPpl]; pim := Xi.DataPtr[Th.iPpl];
+    qr := Xr.DataPtr[Th.iQrc]; qi := Xi.DataPtr[Th.iQrc];
+    CDiv(pr, pim, qr, qi, R[0][i], X[0][i]);
+    ar := Th.Qdi(Xr); ai := Th.Qdi(Xi);
+    CDiv(pr, pim, ar, ai, R[1][i], X[1][i]);
+    CDiv(pr, pim, qr + ar, qi + ai, R[2][i], X[2][i]);
+    CDiv(1, 0, Xr.DataPtr[Th.iQaw], Xi.DataPtr[Th.iQaw], R[3][i], X[3][i]);
+    R[3][i] := R[3][i] - Th.P.Rua * RUnit;
+    X[3][i] := X[3][i] - w * Th.IuaSI;
+    for k := 0 to 3 do begin R[k][i] := R[k][i] / RUnit; X[k][i] := X[k][i] / RUnit; end;
+    Write(#13'  frequency ', i + 1, ' of ', n);
+  end;
+  WriteLn;
+
+  // resonances: upward zero crossings of the reactance
+  nres := 0;
+  SetLength(ResK, 64); SetLength(ResF, 64); SetLength(ResZ, 64); SetLength(ResR, 64);
+  for k := 0 to 3 do
+    for i := 1 to n - 1 do
+      if (X[k][i - 1] < 0) and (X[k][i] >= 0) and (nres < 64) then
+      begin
+        w1 := 2 * Pi * Rate[i - 1] / 60; w2 := 2 * Pi * Rate[i] / 60;
+        x1 := X[k][i - 1]; x2 := X[k][i];
+        Ih := (x2 * w2 - x1 * w1) / (w2 * w2 - w1 * w1);
+        Eh := w1 * w1 * Ih - x1 * w1;
+        if (Ih <= 0) or (Eh <= 0) then Continue;
+        f0 := Sqrt(Eh / Ih) / (2 * Pi);
+        d := (60 * f0 - Rate[i - 1]) / (Rate[i] - Rate[i - 1]);
+        r0 := R[k][i - 1] + d * (R[k][i] - R[k][i - 1]);
+        ResK[nres] := k; ResF[nres] := f0; ResR[nres] := r0;
+        ResZ[nres] := r0 / (2 * Sqrt(Eh * Ih));
+        Inc(nres);
+      end;
+  WriteLn('Resonances (reactance zero going up):');
+  WriteLn('  compartment                              /min     Hz    zeta      Q   R cmH2O/(L/s)');
+  for i := 0 to nres - 1 do
+    WriteLn(Format('  %-38s %6.0f %6.2f %7.3f %6.2f  %6.2f', [Titles[ResK[i]], 60 * ResF[i], ResF[i],
+      ResZ[i], 1 / (2 * ResZ[i]), ResR[i]]));
+  for k := 0 to 3 do
+  begin
+    j := 0;
+    for i := 0 to nres - 1 do if ResK[i] = k then Inc(j);
+    if j = 0 then WriteLn(Format('  %-38s none up to %.0f /min', [Titles[k], RateMax]));
+  end;
+  WriteLn;
+
+  // modes: the decaying axis, then up the imaginary axis in quarters of the range
+  NFreqModes := 0;
+  ShiftModes(-2 * Pi * fmax / 3, 0, m, fmax);
+  for i := 1 to 4 do
+    ShiftModes(0, 2 * Pi * fmax * i / 4, m, fmax);
+  for i := 1 to NFreqModes - 1 do      // sort by f_n
+  begin
+    Tmp := FreqModes[i]; j := i - 1;
+    while (j >= 0) and (FreqModes[j].fn > Tmp.fn) do begin FreqModes[j + 1] := FreqModes[j]; Dec(j); end;
+    FreqModes[j + 1] := Tmp;
+  end;
+  // shown: every oscillating mode, and the overdamped ones that sweep volume
+  // (the rest are the viscoelastic contents' relaxations, node by node)
+  SetLength(Show, NFreqModes);
+  nshow := 0;
+  for i := 0 to NFreqModes - 1 do
+  begin
+    Show[i] := (FreqModes[i].zeta < 0.9995) or (Max(FreqModes[i].Vw, FreqModes[i].Vd) >= 5);
+    if Show[i] then Inc(nshow);
+  end;
+  WriteLn(Format('Modes up to %.0f /min (%d converged, %d shown):', [RateMax, NFreqModes, nshow]));
+  WriteLn('  where          f_n /min  f_n Hz  f_d Hz    zeta      Q   wall  dia  ribs mL/mm   resid');
+
+  AssignFile(Fo, Fn);
+  ReWrite(Fo);
+  WriteLn(Fo, Format('freq ratemax %.0f box %d height %.2f weight %.1f abfat %.1f alpha %.2f unknowns %d',
+    [RateMax, Ord(UseBox), Opt('height', 1.75), Opt('weight', 70), 100 * AbFat, Alpha, Sys.N]));
+  WriteLn(Fo, 'sweep ', n);
+  for i := 0 to n - 1 do
+    WriteLn(Fo, Format('%.0f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f', [Rate[i], R[0][i], X[0][i],
+      R[1][i], X[1][i], R[2][i], X[2][i], R[3][i], X[3][i]]));
+  WriteLn(Fo, 'resonances ', nres);
+  for i := 0 to nres - 1 do
+    WriteLn(Fo, Format('%s %.4f %.5f %.5f', [Names[ResK[i]], ResF[i], ResZ[i], ResR[i]]));
+  WriteLn(Fo, 'modes ', nshow);
+  for i := 0 to NFreqModes - 1 do
+    if Show[i] then
+      with FreqModes[i] do
+      begin
+        // what moves: volume between the abdomen and the chest (the contents
+        // are incompressible, so the diaphragm's volume is the wall's, and
+        // the rib cage takes up what the lung doesn't), or the wall alone
+        if Max(Vw, Vd) < 1 then Lab := 'wall-wave' else Lab := 'volume';
+        WriteLn(Fo, Format('%s %.5f %.5f %.5f %.3e %.3f %.3f %.3f %.1f', [Lab, fn, fd, zeta, res, Vw, Vd, Vrc, share]));
+        WriteLn(Format('  %-12s %9.0f %7.3f %7.3f %7.4f %6.2f %6.1f %5.1f %5.1f      %8.1e',
+          [Lab, 60 * fn, fn, fd, zeta, 1 / (2 * Max(zeta, 1e-9)), Vw, Vd, Vrc, res]));
+      end;
+  CloseFile(Fo);
+  WriteLn('Wrote ', Fn);
+end;
+
 procedure TissueLine(const What : String; K : TTissueKind; Eta : Double);
 var
   R0, E0, R1, E1 : Double;
@@ -970,6 +1384,13 @@ begin
   if (not Lumped) and (Opt('eigvm', 0) > 0) then
   begin
     EigVM(Opt('eigvm', 0), Round(Opt('krylov', 80)));
+    Th.Free; Sys.Free; F.Free; Box.Free; Torso.Free;
+    Exit;
+  end;
+  if (not Lumped) and (StrOpt('freq') <> '') then
+  begin
+    FreqFile(StrOpt('freq'), Opt('fmax', 600), Round(Opt('krylov', 80)));
+    WriteLn(Format('(%.1f s)', [(Now - t0) * 86400]));
     Th.Free; Sys.Free; F.Free; Box.Free; Torso.Free;
     Exit;
   end;

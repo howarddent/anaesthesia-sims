@@ -46,6 +46,10 @@
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
+        <Filename Value="uFreqData.pas"/>
+        <IsPartOfProject Value="True"/>
+      </Unit>
+      <Unit>
         <Filename Value="uHFJVViewForm.pas"/>
         <IsPartOfProject Value="True"/>
       </Unit>

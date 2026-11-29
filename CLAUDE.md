@@ -765,6 +765,51 @@ solid, frequency and time domain both, and a FEM4 example. Units:
   (across, along, up), a mirror of the body's coordinates, so the view
   maps it back to a proper rotation, `(-along, up, across)`; shading is
   a headlamp with `|n.L|`, since the triangles' winding isn't relied on.
+- **Frequency analysis tab** (2026-11-28; `hfjvrun --freq=<file>
+  [--fmax=<per min>]`, `uFreqData.pas`, HFJVView's second tab, `HFJVView
+  --freq[=<file>]`). The window is now a `TPageControl`: "One jet cycle"
+  (everything above) and "Frequency analysis", with its own row (abdomen,
+  height, weight, abdominal fat, Compute) writing
+  `mesh/freq_h<cm>_w<kg>_f<%>[_box].txt`. Built and run on Windows
+  (`C:\lazarus\lazbuild.exe HFJVView.lpi`, `fpc -Px86_64` for hfjvrun). All
+  of it is newVMsparse's PARDISO, 0-600 /min:
+  - **Compartment impedances**, every 10 /min, one solve each (unit
+    pressure in the lower airway): the thorax's rib cage `p_pl / Q_rc`, the
+    abdomen (diaphragm, contents, wall) `p_pl / Q_di`, the two in parallel
+    (chest wall) and Zrs. A compartment's resonance is where its reactance
+    crosses zero going up; a series fit `X = w I - E/w` through the two
+    points either side gives f0 and `zeta = R / (2 sqrt(E I))`. This is the
+    definition that gives each compartment one frequency and one damping
+    ratio; the modes below are of the coupled system and don't split that
+    way.
+  - **Modes** (`ShiftModes`): shift-invert Arnoldi about the real shift
+    `-2 pi fmax/3` and about `i w` at a quarter, half, three quarters and
+    all of fmax (80 vectors each), merged by eigenvalue, keeping residuals
+    below 1e-6. A complex shift's Hessenberg matrix is complex and
+    `EigDecompose` is real, so it goes in as the real 2m x 2m
+    `[[Hr, -Hi], [Hi, Hr]]`, whose eigenvectors `(a; b)` with `b = -i a`
+    are H's. Shown: every oscillating mode, and real roots only if they
+    sweep 5 mL/mm or more (the rest are the foundation's relaxations, node
+    by node). With incompressible contents the wall's volume is the
+    diaphragm's and the rib cage takes up most of the rest, so a mode can't
+    be called the thorax's or the abdomen's by volume: they are labelled
+    "abdomen <-> chest", or a wall or diaphragm wave when under 1 mL/mm.
+  - **70 kg torso** (144 s, 47189 unknowns): rib cage 567 /min (9.45 Hz),
+    zeta 0.079; abdomen 349 /min (5.81 Hz), zeta 1.70 (overdamped, as the
+    drag for a slim patient intends); chest wall 567 /min, zeta 0.080 (the
+    rib cage's: there the abdomen's 2.5 cmH2O/(L/s) is in parallel with
+    the rib cage's 0.04); respiratory system 414 /min (6.91 Hz, the known 6.9), zeta
+    1.66. The modes reproduce `--eigvm=3.5` to every digit (decay 13.8 /s;
+    6.050 Hz zeta 0.823; 6.562 Hz zeta 0.617, now converged to 1e-14 from
+    the imaginary shifts). Box: abdomen 369 /min, zeta 1.26.
+  - **1.80 m, 120 kg, 40 % fat** (744 s, 135952 unknowns, drag 15 /s):
+    abdomen 228 /min (3.80 Hz), zeta 0.68; rib cage 515 /min (8.59 Hz),
+    zeta 0.079; chest wall 514 /min; respiratory system 441 /min (7.35 Hz),
+    zeta 2.6. The coupled abdominal mode is f_n 4.02 Hz, f_d 3.80 Hz
+    (228 /min), zeta 0.33, 28 mL/mm: the same frequency as the impedance's
+    crossing, but half its damping ratio. Why the two damping ratios differ
+    wasn't looked into. The user's
+    measurements were 180-220 /min, zeta 0.2-0.5.
 
 
 ### `FEM4/Examples/LeftVentricle`

@@ -7,7 +7,7 @@ program HFJVView;
   uHFJVViewForm.pas.
 
   Usage:  HFJVView [<anim file>] [--compute [--box]] [--snapshot=<prefix>]
-                   [--frame=<n>]
+                   [--frame=<n>] [--freq[=<freq file>]]
 
     <anim file>          a file from `hfjvrun --anim=<file>` (default
                          mesh/wall_anim_200.txt beside the program, if
@@ -17,6 +17,12 @@ program HFJVView;
                          and _window.bmp, and exit
     --compute            press Compute at the default settings (with
                          --box, for the box abdomen) and wait for it
+    --freq[=<file>]      show the frequency-analysis tab: with a file from
+                         `hfjvrun --freq=<file>`, that one; without, press
+                         its Compute at the default settings (with --box,
+                         for the box abdomen) and wait. --snapshot then
+                         also saves <prefix>_reactance.png and
+                         _resistance.png
 
   Compute (in the window) runs hfjvrun, which must be built in this
   folder (see hfjvrun.lpr). }
@@ -29,13 +35,13 @@ uses
   {$ENDIF}
   Interfaces,
   Forms, SysUtils, cblas,
-  uWallAnim, uWallView, uHFJVViewForm;
+  uWallAnim, uWallView, uFreqData, uHFJVViewForm;
 
 var
   Form : THFJVViewForm;
-  Fn, Snapshot, Arg : String;
+  Fn, Snapshot, Arg, FreqFn : String;
   Frame, i : Integer;
-  DoCompute, Box : Boolean;
+  DoCompute, DoFreq, Box : Boolean;
 
 begin
   InitializeCBLAS;
@@ -43,6 +49,8 @@ begin
   Snapshot := '';
   Frame := 0;
   DoCompute := False;
+  DoFreq := False;
+  FreqFn := '';
   Box := False;
   for i := 1 to ParamCount do
   begin
@@ -53,13 +61,20 @@ begin
       Frame := StrToInt(Copy(Arg, 9, MaxInt))
     else if Arg = '--compute' then
       DoCompute := True
+    else if Arg = '--freq' then
+      DoFreq := True
+    else if Copy(Arg, 1, 7) = '--freq=' then
+    begin
+      DoFreq := True;
+      FreqFn := Copy(Arg, 8, MaxInt);
+    end
     else if Arg = '--box' then
       Box := True
     else if Copy(Arg, 1, 2) <> '--' then
       Fn := Arg
     else
     begin
-      WriteLn('Usage: HFJVView [<anim file>] [--compute [--box]] [--snapshot=<prefix>] [--frame=<n>]');
+      WriteLn('Usage: HFJVView [<anim file>] [--compute [--box]] [--snapshot=<prefix>] [--frame=<n>] [--freq[=<file>]]');
       Halt(1);
     end;
   end;
@@ -78,6 +93,21 @@ begin
       Sleep(20);
     end;
   end;
+  if DoFreq then
+  begin
+    Form.ShowTab(1);
+    if FreqFn <> '' then
+      Form.LoadFreq(FreqFn)
+    else
+    begin
+      Form.ComputeFreq(Box);
+      while Form.Computing do
+      begin
+        Application.ProcessMessages;
+        Sleep(20);
+      end;
+    end;
+  end;
 
   if Snapshot <> '' then
   begin
@@ -87,7 +117,11 @@ begin
       Sleep(20);
     end;
     Form.ShowFrameAt(Frame);
-    Application.ProcessMessages;
+    for i := 1 to 10 do
+    begin
+      Application.ProcessMessages;
+      Sleep(20);
+    end;
     Form.SaveSnapshot(Snapshot);
     with Form.GetFormImage do
     try
