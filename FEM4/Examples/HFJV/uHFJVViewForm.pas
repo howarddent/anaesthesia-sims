@@ -27,13 +27,14 @@ unit uHFJVViewForm;
             anterior wall), the chest wall (the two in parallel) and the
             respiratory system below the jet. A compartment resonates
             where its reactance crosses zero: a marker at each;
-    right   above: each resonance with its damping ratio and Q;
+    right   above: those crossings, and the thorax's and the abdomen's own
+            modes (pleural pressure held) with their damping ratio and Q;
             below: the coupled system's modes (eigenvalues by shift-invert
             Arnoldi) up to 600 /min, with what each moves.
 
   Its file goes to mesh/freq_h<cm>_w<kg>_f<%>[_box].txt and is loaded
-  rather than computed again if it is there. The torso takes two to three
-  minutes at 70 kg and about twelve at 120 kg (136k unknowns). }
+  rather than computed again if it is there (a file from before the
+  compartments' modes is computed again). }
 
 {$mode delphi}{$H+}
 
@@ -911,7 +912,7 @@ begin
   pbFreq.Max := 60;
   Place(pbFreq, pnlFreqTop, 140);
 
-  lblFreq := AddLabel(pnlFreqTop, '0 - 600 /min; the torso takes 2 - 3 min at 70 kg, about 12 at 120 kg');
+  lblFreq := AddLabel(pnlFreqTop, '0 - 600 /min; the torso takes about 3 min at 70 kg, 15 at 120 kg');
 
   // right: the resonances and the modes
   pnlFreqRight := TPanel.Create(Self);
@@ -924,15 +925,16 @@ begin
   lblRes := TLabel.Create(Self);
   lblRes.Parent := pnlFreqRight;
   lblRes.Align := alTop;
-  lblRes.Caption := 'Resonances: where each compartment''s reactance crosses zero';
+  lblRes.WordWrap := True;
+  lblRes.Caption := 'Resonances: where each reactance crosses zero, and the thorax''s and abdomen''s own modes (pleural pressure held)';
   lblRes.Font.Style := [fsBold];
   lblRes.BorderSpacing.Bottom := 2;
 
-  gridRes := Grid(['Compartment', '/min', 'Hz', 'zeta', 'Q', 'R, cmH2O/(L/s)', ''],
-    [150, 55, 55, 60, 55, 100, 110]);
+  gridRes := Grid(['Compartment', 'What', '/min', 'Hz', 'f_d /min', 'zeta', 'Q', 'dia. mL/mm'],
+    [135, 95, 50, 50, 60, 55, 45, 75]);
   gridRes.Top := 100;
   gridRes.Align := alTop;
-  gridRes.Height := 170;
+  gridRes.Height := 250;
 
   lblModes := TLabel.Create(Self);
   lblModes.Parent := pnlFreqRight;
@@ -1014,8 +1016,9 @@ var
   Zero : TVMobj;
   i, k, i0, n, row : Integer;
   FS : TFormatSettings;
-  Found : array[0..FreqParts - 1] of Boolean;
+  Found, FoundMode : array[0..FreqParts - 1] of Boolean;
   S : String;
+  pass, c : Integer;
 begin
   if not FFreq.Loaded then
     Exit;
@@ -1054,39 +1057,50 @@ begin
   // the resonances, and a marker at each
   FReact.ClearXMarkers;
   FResist.ClearXMarkers;
-  for k := 0 to FreqParts - 1 do Found[k] := False;
-  gridRes.RowCount := 1 + Length(FFreq.Resonances) + FreqParts;
+  gridRes.RowCount := 1 + Length(FFreq.Resonances) + 2 * FreqParts;
   row := 1;
   for k := 0 to FreqParts - 1 do
   begin
-    for i := 0 to High(FFreq.Resonances) do
-      with FFreq.Resonances[i] do
-        if Part = k then
-        begin
-          Found[k] := True;
-          gridRes.Cells[0, row] := FreqPartNames[k];
-          gridRes.Cells[1, row] := FormatFloat('0', 60 * F0, FS);
-          gridRes.Cells[2, row] := FormatFloat('0.00', F0, FS);
-          gridRes.Cells[3, row] := FormatFloat('0.000', Zeta, FS);
-          gridRes.Cells[4, row] := FormatFloat('0.00', 1 / (2 * Max(Zeta, 1E-9)), FS);
-          gridRes.Cells[5, row] := FormatFloat('0.00', R, FS);
-          if Zeta >= 1 then S := 'overdamped'
-          else if Zeta >= 0.5 then S := 'heavily damped'
-          else if Zeta >= 0.2 then S := 'damped'
-          else S := 'lightly damped';
-          gridRes.Cells[6, row] := S;
-          // the colour says which; names would overlap where two coincide
-          FReact.AddXMarker(60 * F0, PartColour[k], FormatFloat('0', 60 * F0, FS));
-          FResist.AddXMarker(60 * F0, PartColour[k], '');
-          Inc(row);
-        end;
-    if not Found[k] then
+    Found[k] := False; FoundMode[k] := False;
+    // the reactance's zeros, then the compartment's own modes
+    for pass := 0 to 1 do
     begin
-      gridRes.Cells[0, row] := FreqPartNames[k];
-      gridRes.Cells[1, row] := 'none';
-      for i := 2 to 5 do gridRes.Cells[i, row] := '';
-      gridRes.Cells[6, row] := Format('to %.0f /min', [FFreq.RateMax], FS);
-      Inc(row);
+      for i := 0 to High(FFreq.Resonances) do
+        with FFreq.Resonances[i] do
+          if (Part = k) and (Ord(IsMode) = pass) then
+          begin
+            for c := 0 to gridRes.ColCount - 1 do gridRes.Cells[c, row] := '';
+            gridRes.Cells[0, row] := FreqPartNames[k];
+            gridRes.Cells[2, row] := FormatFloat('0', 60 * F0, FS);
+            gridRes.Cells[3, row] := FormatFloat('0.00', F0, FS);
+            if IsMode then
+            begin
+              FoundMode[k] := True;
+              gridRes.Cells[1, row] := 'own mode, f_n';
+              gridRes.Cells[4, row] := FormatFloat('0', 60 * FDamp, FS);
+              gridRes.Cells[5, row] := FormatFloat('0.000', Zeta, FS);
+              gridRes.Cells[6, row] := FormatFloat('0.00', 1 / (2 * Max(Zeta, 1E-9)), FS);
+              if Vol > 0 then gridRes.Cells[7, row] := FormatFloat('0.0', Vol, FS);
+            end
+            else
+            begin
+              Found[k] := True;
+              gridRes.Cells[1, row] := 'reactance zero';
+              // the colour says which; names would overlap where two coincide
+              FReact.AddXMarker(60 * F0, PartColour[k], FormatFloat('0', 60 * F0, FS));
+              FResist.AddXMarker(60 * F0, PartColour[k], '');
+            end;
+            Inc(row);
+          end;
+      if ((pass = 0) and not Found[k]) or ((pass = 1) and (k <= 1) and not FoundMode[k]) then
+      begin
+        for c := 0 to gridRes.ColCount - 1 do gridRes.Cells[c, row] := '';
+        gridRes.Cells[0, row] := FreqPartNames[k];
+        gridRes.Cells[1, row] := IfThen(pass = 0, 'reactance zero', 'own mode');
+        gridRes.Cells[2, row] := 'none';
+        if pass = 1 then gridRes.Cells[4, row] := 'overdamped';
+        Inc(row);
+      end;
     end;
   end;
   gridRes.RowCount := Max(2, row);
@@ -1130,10 +1144,12 @@ begin
     Tag := Tag + '_box';
   FProcFile := FDir + 'mesh' + PathDelim + Tag + '.txt';
   if FileExists(FProcFile) then
-  begin
-    LoadFreq(FProcFile);
-    Exit;
-  end;
+    try
+      LoadFreq(FProcFile);
+      Exit;
+    except
+      on EFreqOldFormat do ;     // computed again below
+    end;
   FProcFreq := True;
   if StartRun(['--freq=' + FProcFile, '--height=' + FormatFloat('0.00', seHeight.Value, FS),
     '--weight=' + FormatFloat('0', seWeight.Value, FS), '--abfat=' + FormatFloat('0', seFat.Value, FS),

@@ -25,7 +25,8 @@ program hfjvrun;
            model, rather than falling to 0 at the bench's open-air
            entrainment), --lumped,
            --vfile=<file> (only write the cycle every 20 /min, 40-900, as
-           CSV for plot_ventilation.py; 20 harmonics unless --harm),
+           CSV for plot_ventilation.py; 20 harmonics unless --harm;
+           --vmin, --vmax and --vstep change the rates),
            --zfile=<file> (only write the impedance, 0.25-20 Hz, as CSV
            for plot_impedance.py),
            --anim=<file> (only write one cycle of the wall's motion for
@@ -42,10 +43,12 @@ program hfjvrun;
            --freq=<file> (only write the frequency analysis HFJVView's
            second tab shows, up to --fmax=<per min> (600): the impedance
            of the thorax's rib cage, of the abdomen, of the chest wall and
-           of the respiratory system every 10 /min, their resonances and
-           damping ratios, and the coupled system's modes from shift-invert
-           Arnoldi about one real and four imaginary shifts; --krylov as
-           above; see FreqFile),
+           of the respiratory system every 10 /min, where each reactance
+           crosses zero, the thorax's and the abdomen's own modes (the
+           pleural pressure held) and the coupled system's, both from
+           shift-invert Arnoldi about one real and four imaginary shifts;
+           --allmodes prints every own mode found; --krylov as above; see
+           FreqFile),
            --rua=<cmH2O/(L/s)> (1.0) and --kua=<cmH2O/(L/s)^2> (1.0), the
            upper airway's laminar and turbulent loss (--kua=0 --rua=2 is
            the earlier linear model), --glottis=<cm2> (0.8, the
@@ -74,6 +77,13 @@ program hfjvrun;
            ones, and held there above), --steps (also time-step the
            chosen rate as a check), --harm=<n> (30, harmonics per cycle;
            VT within ~1 % of 60).
+           --tilt=<degrees> (0), head up: gravity turns towards the feet
+           in the torso's abdomen (g cos on the anterior wall, g sin on
+           the diaphragm, in the surfaces' gravity term). With --tiltlung
+           the lung follows too: the tilt's change of hydrostatic pressure
+           on the diaphragm and wall, applied as a static load (TiltFRC),
+           gives the rise in FRC, and the lung's elastance and the airway's
+           resistance follow FRC as they do across BMI (TiltLung).
   Abdomen: the gmsh torso (uTorsoAbdomen, Defibrillation's trunk) by
            default, --height=<m> (1.75), --weight=<kg> (70), --size=<mm>
            (12, mesh size); or --box for the 300 x 260 x 140 mm box.
@@ -127,7 +137,7 @@ end;
 
 var
   Lumped, UseBox : Boolean;
-  Alpha, CWall, CDia, EAb, VEEta, GasML, AbFat, BMI : Double;
+  Alpha, CWall, CDia, EAb, VEEta, GasML, AbFat, BMI, Tilt, TiltDV : Double;
   // the abdomen as built, for the report
   WallFat, WallMass, ContentsRho, KFound, AreaWall, AreaDia : Double;
   NHarm : Integer;
@@ -213,7 +223,9 @@ begin
   WallFat := WallMuscle * AbFat / (1 - AbFat);
   WallMass := RhoLean * WallMuscle + RhoFat * WallFat;
   // supine, anterior wall up: +z in the box, +y in the torso
-  if UseBox then F.G := Vec3(0, 0, -9.81) else F.G := Vec3(0, -9.81, 0);
+  // head up by Tilt, gravity gains a part towards the feet (-z in the torso)
+  if UseBox then F.G := Vec3(0, 0, -9.81)
+  else F.G := Vec3(0, -9.81 * Cos(DegToRad(Tilt)), -9.81 * Sin(DegToRad(Tilt)));
   SetLength(F.Surfaces, 3);
   with F.Surfaces[SurfWall] do
   begin
@@ -247,6 +259,50 @@ begin
   F.Surfaces[SurfDiaphragm].VEStiff := KFound;
   F.AddToSystem(Sys);
   Th.AddToSystem(Sys, F, SurfDiaphragm);
+end;
+
+function TiltFRC : Double;
+// The rise in lung volume (L) that tilting the supine torso head up by Tilt
+// gives. The contents' hydrostatic pressure changes by rho dg . x, dg the
+// change of the gravity vector; on the diaphragm and the wall that is a
+// load, and the model's answer to it at FRef (0.25 Hz, where its
+// elastances are calibrated; inertia is nothing there) is the static
+// shift. A uniform part of the pressure does no work (incompressible).
+// Only the abdomen's gravity is in this: not the rib cage's own weight.
+var
+  B, Zr, Xr, Xi : TVMobj;
+  ww, wd : TDoubleArray;
+  q, nd : Integer;
+  dgy, dgz : Double;
+begin
+  dgy := -9.81 * (Cos(DegToRad(Tilt)) - 1);
+  dgz := -9.81 * Sin(DegToRad(Tilt));
+  ww := F.SurfaceWeights(SurfWall);
+  wd := F.SurfaceWeights(SurfDiaphragm);
+  B := TVMobj.Create(Sys.N, 1);
+  Zr := TVMobj.Create(Sys.N, 1);
+  for q := 0 to F.NbMovingDofs - 1 do
+    if not F.Clamped[q] then
+    begin
+      nd := F.MovNode[q];
+      B.DataPtr[F.VBase + q] := (ww[q] + wd[q]) * F.Rho * (dgy * F.Y[nd] + dgz * F.Z[nd]);
+    end;
+  Sys.SolveFrequency(2 * Pi * 0.25, B, Zr, Xr, Xi);
+  Result := Th.VL(Xr) / Litre;
+end;
+
+procedure TiltLung(var P : TThoraxParams; dV : Double);
+// The lung at the higher FRC: its elastance and the lower airway's
+// resistance move with FRC as they do between the normal and the obese
+// (the BMI ratios above, as powers of the FRC ratio). An assumption: that
+// a lung reinflated by posture is like a less obese one at the same FRC.
+var
+  r : Double;
+begin
+  r := (P.VFRC + dV) / P.VFRC;
+  P.EL := P.EL * Power(r, Ln(LungERatio) / Ln(FRCRatio));
+  P.Raw := P.Raw * Power(r, Ln(RawObese / DefaultThoraxParams.Raw) / Ln(FRCRatio));
+  P.VFRC := P.VFRC + dV;
 end;
 
 procedure ImpedanceAt(f : Double; out Rrs, Xrs : Double);
@@ -418,10 +474,11 @@ begin
 end;
 
 procedure VentFile(const Fn : String);
-// the steady cycle every 20 /min from 40 to 900 /min, as CSV for
-// plot_ventilation.py; 20 harmonics unless --harm is given
+// the steady cycle every 20 /min from 40 to 900 /min (--vmin, --vmax,
+// --vstep), as CSV for plot_ventilation.py; 20 harmonics unless --harm is
+// given. Rates on a common step share harmonics, each solved once.
 var
-  r, nh : Integer;
+  r, nh, r1, dr : Integer;
   P : TThoraxParams;
   C : TCycle;
   S : TCycleSummary;
@@ -433,8 +490,10 @@ begin
   AssignFile(Fo, Fn);
   ReWrite(Fo);
   WriteLn(Fo, 'rate_min,VT_mL,VTdi_mL,VD_mL,PAmean,PAmax,jet_mL,entrained_mL,Ptmean,Ptmax');
-  r := 40;
-  while r <= 900 do
+  r := Round(Opt('vmin', 40));
+  r1 := Round(Opt('vmax', 900));
+  dr := Max(1, Round(Opt('vstep', 20)));
+  while r <= r1 do
   begin
     P := P0;
     P.Freq := r / 60;
@@ -445,7 +504,7 @@ begin
       [r, 1000 * S.VT, 1000 * S.VTdi, 1000 * P.VD, S.PAmean, S.PAmax,
        1000 * S.JetVol, 1000 * S.EntrainVol, S.Ptmean, S.Ptmax]));
     Write(#13'  ', r, ' /min');
-    Inc(r, 20);
+    Inc(r, dr);
   end;
   WriteLn;
   Th.P := P0;
@@ -834,6 +893,7 @@ type
     lr, li : Double;                 // the eigenvalue, 1/s
     fn, fd, zeta, res : Double;
     Vw, Vd, Vrc, share : Double;     // mL per mm of peak surface displacement; wall %
+    part : Integer;                  // what moves most: 0 the rib cage, 1 the abdomen, 2 neither
   end;
 
 var
@@ -860,15 +920,17 @@ begin
   Inc(NFreqModes);
 end;
 
-procedure ShiftModes(Sigma, W0 : Double; m : Integer; fmax : Double);
-// The modes of E x' = A x nearest the shift s = Sigma (real, W0 = 0) or
+procedure ShiftModes(Sys : TDescriptorSystem; Sigma, W0 : Double; m : Integer; fmax : Double);
+// The modes of Sys, E x' = A x, nearest the shift s = Sigma (real, W0 = 0) or
 // s = i W0 (Sigma = 0), by shift-invert Arnoldi on OP = (s E - A)^-1 E with
 // newVMsparse's PARDISO factorisation, as EigVM and KrylovFile do. OP's Ritz
 // values nu give lambda = s - 1/nu. The small eigenproblem is newVM's
 // EigDecompose: on the real m x m Hessenberg matrix for a real shift, and for
 // a complex one on the real 2m x 2m form [[Hr, -Hi], [Hi, Hr]], whose
 // eigenvectors (a; b) with b = -i a are H's (the others are conj(H)'s).
-// Converged modes (residual below 1e-6) up to fmax go to FreqModes.
+// Converged modes (residual below 1e-6) up to fmax go to FreqModes. Those
+// that leave the abdomen's surfaces still are kept too (the rib cage's own
+// mode, when the pleural pressure is clamped), with no volumes per mm.
 var
   Cplx : Boolean;
   LU : TPardisoFactor;
@@ -880,7 +942,7 @@ var
   Sel : TIntegerArray;
   nu, za, zb : TComplex16;
   cr, ci, nrm, d, lr, li, rr, ra, smax, a2, aw, er, ei, ri, na, nb : Double;
-  vwr, vwi, vdr, vdi : Double;
+  vwr, vwi, vdr, vdi, vrib, sab : Double;
   ww, wd : TDoubleArray;
   Md : TFreqMode;
   procedure ApplyOp(const xr_, xi_ : TDoubleArray; var yr_, yi_ : TDoubleArray);
@@ -1070,7 +1132,15 @@ begin
       vwr := vwr + ww[q] * er; vwi := vwi + ww[q] * ei;
       vdr := vdr + wd[q] * er; vdi := vdi + wd[q] * ei;
     end;
-    if smax = 0 then Continue;
+    // what moves, on scales of a litre at the rib cage and a mm at the
+    // abdomen's surfaces: a decoupled part's share of a vector is rounding
+    vrib := Sqrt(Sqr(xc.DataPtr[Th.iVrc]) + Sqr(yc.DataPtr[Th.iVrc]));
+    sab := smax;
+    if (vrib = 0) and (sab = 0) then Continue;
+    if vrib / 1e-3 > 1e4 * sab / 1e-3 then Md.part := 0
+    else if sab / 1e-3 > 1e4 * vrib / 1e-3 then Md.part := 1
+    else Md.part := 2;
+    if smax = 0 then smax := 1;
     smax := smax * 1e3;               // per mm of peak surface displacement
     Md.lr := lr; Md.li := li;
     Md.fn := Sqrt(lr * lr + li * li) / (2 * Pi);
@@ -1079,8 +1149,9 @@ begin
     Md.res := Sqrt(rr / ra);
     Md.Vw := 1e6 * Sqrt(vwr * vwr + vwi * vwi) / smax;
     Md.Vd := 1e6 * Sqrt(vdr * vdr + vdi * vdi) / smax;
-    Md.Vrc := 1e6 * Sqrt(Sqr(xc.DataPtr[Th.iVrc]) + Sqr(yc.DataPtr[Th.iVrc])) / smax;
-    Md.share := 100 * aw / a2;
+    Md.Vrc := 1e6 * vrib / smax;
+    if a2 > 0 then Md.share := 100 * aw / a2 else Md.share := 0;
+    if Md.part = 0 then begin Md.Vw := 0; Md.Vd := 0; Md.share := 0; end;   // rounding over rounding
     AddFreqMode(Md);
   end;
 end;
@@ -1094,25 +1165,34 @@ procedure FreqFile(const Fn : String; RateMax : Double; m : Integer);
 //     the abdomen (diaphragm, contents and anterior wall) Z = p_pl / Q_di,
 //     the two in parallel (the chest wall), and the respiratory system
 //     below the jet, Zrs;
-//  2. each one's resonances: where its reactance crosses zero going up. A
-//     series fit X = w I - E / w through the two points either side gives
-//     f0 = sqrt(E / I) / 2 pi and the damping ratio zeta = R / (2 sqrt(E I));
-//  3. the coupled system's modes with f_n up to RateMax (ShiftModes, from a
+//  2. where each one's reactance crosses zero going up: its resonant
+//     frequency as forced oscillation defines it. That says nothing of
+//     damping where several modes overlap, as they do in the abdomen;
+//  3. the thorax's and the abdomen's own modes, with the pleural pressure
+//     that joins them held at zero (Sys.Clamped): the rib cage's is one
+//     resonator, the abdomen's are those of the diaphragm, the contents and
+//     the wall. Their f_n, f_d and damping ratio are the eigenvalues';
+//  4. the coupled system's modes with f_n up to RateMax (ShiftModes, from a
 //     real shift and shifts up the imaginary axis), labelled by what moves.
 const
   Names : array[0..3] of String = ('thorax', 'abdomen', 'chestwall', 'respiratory');
+  OwnMinVd = 5;      // mL per mm: below this an abdominal mode is a wall wave
   Titles : array[0..3] of String = ('Thorax (rib cage)', 'Abdomen (diaphragm, contents, wall)',
     'Chest wall (the two in parallel)', 'Respiratory system below the jet');
 var
   n, i, k, j, nres, nshow : Integer;
-  w, d, w1, w2, x1, x2, r0, Ih, Eh, f0, fmax : Double;
+  w, w1, w2, x1, x2, Ih, Eh, fmax : Double;
   B, Zr, Xr, Xi : TVMobj;
   Rate : TDoubleArray;
   R, X : array[0..3] of TDoubleArray;
   qr, qi, pr, pim, ar, ai : Double;
   ResK : TIntegerArray;
-  ResF, ResZ, ResR : TDoubleArray;
+  ResF : TDoubleArray;
   Tmp : TFreqMode;
+  Cl : TDescriptorSystem;
+  Own : array of TFreqMode;
+  NOwn, nownshow : Integer;
+  OwnShow : array of Boolean;
   Lab : String;
   Show : array of Boolean;
   Fo : TextFile;
@@ -1151,9 +1231,10 @@ begin
   end;
   WriteLn;
 
-  // resonances: upward zero crossings of the reactance
+  // upward zero crossings of the reactance; between the two points either
+  // side X = w I - E / w, which is zero at w = sqrt(E / I)
   nres := 0;
-  SetLength(ResK, 64); SetLength(ResF, 64); SetLength(ResZ, 64); SetLength(ResR, 64);
+  SetLength(ResK, 64); SetLength(ResF, 64);
   for k := 0 to 3 do
     for i := 1 to n - 1 do
       if (X[k][i - 1] < 0) and (X[k][i] >= 0) and (nres < 64) then
@@ -1163,31 +1244,69 @@ begin
         Ih := (x2 * w2 - x1 * w1) / (w2 * w2 - w1 * w1);
         Eh := w1 * w1 * Ih - x1 * w1;
         if (Ih <= 0) or (Eh <= 0) then Continue;
-        f0 := Sqrt(Eh / Ih) / (2 * Pi);
-        d := (60 * f0 - Rate[i - 1]) / (Rate[i] - Rate[i - 1]);
-        r0 := R[k][i - 1] + d * (R[k][i] - R[k][i - 1]);
-        ResK[nres] := k; ResF[nres] := f0; ResR[nres] := r0;
-        ResZ[nres] := r0 / (2 * Sqrt(Eh * Ih));
+        ResK[nres] := k; ResF[nres] := Sqrt(Eh / Ih) / (2 * Pi);
         Inc(nres);
       end;
-  WriteLn('Resonances (reactance zero going up):');
-  WriteLn('  compartment                              /min     Hz    zeta      Q   R cmH2O/(L/s)');
-  for i := 0 to nres - 1 do
-    WriteLn(Format('  %-38s %6.0f %6.2f %7.3f %6.2f  %6.2f', [Titles[ResK[i]], 60 * ResF[i], ResF[i],
-      ResZ[i], 1 / (2 * ResZ[i]), ResR[i]]));
+  WriteLn('Reactance zero going up:');
   for k := 0 to 3 do
   begin
     j := 0;
-    for i := 0 to nres - 1 do if ResK[i] = k then Inc(j);
+    for i := 0 to nres - 1 do
+      if ResK[i] = k then
+      begin
+        WriteLn(Format('  %-38s %6.0f /min %6.2f Hz', [Titles[k], 60 * ResF[i], ResF[i]]));
+        Inc(j);
+      end;
     if j = 0 then WriteLn(Format('  %-38s none up to %.0f /min', [Titles[k], RateMax]));
+  end;
+  WriteLn;
+
+  // the thorax's and the abdomen's own modes: the pleural pressure clamped
+  WriteLn('The compartments apart (pleural pressure held):');
+  NFreqModes := 0;
+  Cl := Sys.Clamped(Th.iPpl);
+  try
+    ShiftModes(Cl, -2 * Pi * fmax / 3, 0, m, fmax);
+    for i := 1 to 4 do
+      ShiftModes(Cl, 0, 2 * Pi * fmax * i / 4, m, fmax);
+  finally
+    Cl.Free;
+  end;
+  for i := 1 to NFreqModes - 1 do
+  begin
+    Tmp := FreqModes[i]; j := i - 1;
+    while (j >= 0) and (FreqModes[j].fn > Tmp.fn) do begin FreqModes[j + 1] := FreqModes[j]; Dec(j); end;
+    FreqModes[j + 1] := Tmp;
+  end;
+  NOwn := NFreqModes;
+  Own := Copy(FreqModes, 0, NOwn);
+  // shown: the rib cage's mode, and the abdomen's that oscillate and move
+  // the diaphragm (the rest are wall waves and the contents' relaxations)
+  SetLength(OwnShow, NOwn);
+  nownshow := 0;
+  WriteLn('  compartment                           f_n /min  f_n Hz  f_d Hz    zeta      Q  dia mL/mm   resid');
+  for i := 0 to NOwn - 1 do
+  begin
+    OwnShow[i] := (Own[i].zeta < 0.9995) and ((Own[i].part = 0) or ((Own[i].part = 1) and (Own[i].Vd >= OwnMinVd)));
+    if Flag('allmodes') or OwnShow[i] then
+      with Own[i] do
+        WriteLn(Format('  %-36s %9.0f %7.3f %7.3f %7.4f %6.2f %8.1f      %8.1e',
+          [Titles[Min(part, 2)], 60 * fn, fn, fd, zeta, 1 / (2 * Max(zeta, 1e-9)), Vd, res]));
+    if OwnShow[i] then Inc(nownshow);
+  end;
+  for k := 0 to 1 do
+  begin
+    j := 0;
+    for i := 0 to NOwn - 1 do if OwnShow[i] and (Own[i].part = k) then Inc(j);
+    if j = 0 then WriteLn(Format('  %-36s no oscillating mode up to %.0f /min', [Titles[k], RateMax]));
   end;
   WriteLn;
 
   // modes: the decaying axis, then up the imaginary axis in quarters of the range
   NFreqModes := 0;
-  ShiftModes(-2 * Pi * fmax / 3, 0, m, fmax);
+  ShiftModes(Sys, -2 * Pi * fmax / 3, 0, m, fmax);
   for i := 1 to 4 do
-    ShiftModes(0, 2 * Pi * fmax * i / 4, m, fmax);
+    ShiftModes(Sys, 0, 2 * Pi * fmax * i / 4, m, fmax);
   for i := 1 to NFreqModes - 1 do      // sort by f_n
   begin
     Tmp := FreqModes[i]; j := i - 1;
@@ -1214,9 +1333,13 @@ begin
   for i := 0 to n - 1 do
     WriteLn(Fo, Format('%.0f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f', [Rate[i], R[0][i], X[0][i],
       R[1][i], X[1][i], R[2][i], X[2][i], R[3][i], X[3][i]]));
-  WriteLn(Fo, 'resonances ', nres);
+  WriteLn(Fo, 'resonances ', nres + nownshow);
   for i := 0 to nres - 1 do
-    WriteLn(Fo, Format('%s %.4f %.5f %.5f', [Names[ResK[i]], ResF[i], ResZ[i], ResR[i]]));
+    WriteLn(Fo, Format('%s crossing %.4f', [Names[ResK[i]], ResF[i]]));
+  for i := 0 to NOwn - 1 do
+    if OwnShow[i] then
+      with Own[i] do
+        WriteLn(Fo, Format('%s mode %.5f %.5f %.5f %.3f', [Names[part], fn, fd, zeta, Vd]));
   WriteLn(Fo, 'modes ', nshow);
   for i := 0 to NFreqModes - 1 do
     if Show[i] then
@@ -1272,6 +1395,7 @@ begin
   AbFat := Opt('abfat', 20) / 100;
   Assert((AbFat >= 0) and (AbFat < 1), '--abfat must be 0 .. 99 %');
   Alpha := Opt('alpha', DragForFat(AbFat));
+  Tilt := Opt('tilt', 0);
   P0 := DefaultThoraxParams;
   P0.DrivingP := Opt('dp', P0.DrivingP);
   P0.Rua := Opt('rua', P0.Rua);
@@ -1312,6 +1436,18 @@ begin
   end;
   t0 := Now;
   BuildModel(P0);
+  if (Tilt <> 0) and not (UseBox or Lumped) then
+  begin
+    TiltDV := TiltFRC;
+    WriteLn(Format('Head up %.0f degrees: the abdomen''s weight off the diaphragm raises FRC by %.0f mL (static, at 0.25 Hz)',
+      [Tilt, 1000 * TiltDV]));
+    if Flag('tiltlung') then
+    begin
+      TiltLung(P0, TiltDV);
+      WriteLn(Format('  the lung follows: FRC %.2f L, lung E %.1f cmH2O/L, Raw %.2f cmH2O/(L/s)', [P0.VFRC, P0.EL, P0.Raw]));
+      BuildModel(P0);
+    end;
+  end;
   WriteLn(Format('Jet: %s cannula at %.2f bar: %.1f l/min while open (Crane %.1f), momentum %.1f cmH2O (formula %.1f)',
     [Th.Cath.Name, P0.DrivingP, 60000 * Th.QOn, 60000 * Th.QOnCalc, Th.DpOn / cmH2O, Th.DpOnCalc / cmH2O]));
   WriteLn('     ', Th.JetNote);

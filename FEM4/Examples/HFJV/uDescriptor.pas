@@ -68,6 +68,10 @@ type
     procedure AddA(i, j : Integer; Value : Double);
     procedure SetAlgebraic(i : Integer);
     function IsAlgebraic(i : Integer) : Boolean;
+    { A copy with dof i held at zero: its row becomes x_i = 0 (algebraic).
+      The copy's modes are the system's with that dof clamped; the caller
+      frees it. }
+    function Clamped(i : Integer) : TDescriptorSystem;
     { Builds the sparse E and A from the triplets; called automatically. }
     procedure Build;
     { E's and A's triplets (duplicates unsummed) as text, for analysis
@@ -170,6 +174,22 @@ end;
 function TDescriptorSystem.IsAlgebraic(i : Integer) : Boolean;
 begin
   Result := FAlg[i];
+end;
+
+function TDescriptorSystem.Clamped(i : Integer) : TDescriptorSystem;
+var
+  k : Integer;
+begin
+  Result := TDescriptorSystem.Create;
+  Result.NewDofs(FN);
+  for k := 0 to FN - 1 do
+    if FAlg[k] then Result.SetAlgebraic(k);
+  Result.SetAlgebraic(i);
+  for k := 0 to FE.Count - 1 do
+    if FE.R[k] <> i then Result.AddE(FE.R[k], FE.C[k], FE.V[k]);
+  for k := 0 to FA.Count - 1 do
+    if FA.R[k] <> i then Result.AddA(FA.R[k], FA.C[k], FA.V[k]);
+  Result.AddA(i, i, 1);
 end;
 
 procedure TDescriptorSystem.Build;

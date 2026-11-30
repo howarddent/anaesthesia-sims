@@ -9,8 +9,11 @@ unit uFreqData;
     sweep <n>       then per rate: rate (/min) and R, X of the thorax's rib
                     cage, the abdomen, the chest wall (the two in parallel)
                     and the respiratory system below the jet, cmH2O/(L/s)
-    resonances <n>  then compartment, f0 (Hz), zeta, R at f0 per upward
-                    zero of a reactance
+    resonances <n>  then per row a compartment and either
+                      crossing <f0 Hz>: an upward zero of its reactance, or
+                      mode <f_n> <f_d> (Hz) <zeta> <mL/mm at the diaphragm>:
+                      a mode of the compartment on its own, the pleural
+                      pressure held (the thorax's rib cage and the abdomen)
     modes <n>       then label, f_n, f_d (Hz), zeta, residual, the volume
                     swept at the wall, the diaphragm and the rib cage (mL per
                     mm of peak surface displacement) and the wall's share of
@@ -32,9 +35,14 @@ const
 
 type
 
+  { A file from before the resonances carried the compartments' modes. }
+  EFreqOldFormat = class(Exception);
+
   TFreqResonance = record
     Part : Integer;              // index into FreqPartKeys
-    F0, Zeta, R : Double;        // Hz, -, cmH2O/(L/s)
+    IsMode : Boolean;            // the compartment's own mode; else a reactance zero
+    F0 : Double;                 // Hz: the crossing, or the mode's f_n
+    FDamp, Zeta, Vol : Double;   // a mode's f_d (Hz), damping ratio and mL/mm at the diaphragm
   end;
 
   TFreqModeRow = record
@@ -144,9 +152,17 @@ begin
       Resonances[i].Part := 0;
       for k := 0 to FreqParts - 1 do
         if W[0] = FreqPartKeys[k] then Resonances[i].Part := k;
-      Resonances[i].F0 := Num(1);
-      Resonances[i].Zeta := Num(2);
-      Resonances[i].R := Num(3);
+      if (W.Count < 3) or ((W[1] <> 'crossing') and (W[1] <> 'mode')) then
+        raise EFreqOldFormat.Create(Fn + ': written by an older hfjvrun; compute it again');
+      Resonances[i].IsMode := W[1] = 'mode';
+      Resonances[i].F0 := Num(2);
+      Resonances[i].FDamp := 0; Resonances[i].Zeta := 0; Resonances[i].Vol := 0;
+      if Resonances[i].IsMode then
+      begin
+        Resonances[i].FDamp := Num(3);
+        Resonances[i].Zeta := Num(4);
+        Resonances[i].Vol := Num(5);
+      end;
     end;
 
     n := Count('modes');

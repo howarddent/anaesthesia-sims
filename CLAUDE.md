@@ -776,12 +776,23 @@ solid, frequency and time domain both, and a FEM4 example. Units:
   - **Compartment impedances**, every 10 /min, one solve each (unit
     pressure in the lower airway): the thorax's rib cage `p_pl / Q_rc`, the
     abdomen (diaphragm, contents, wall) `p_pl / Q_di`, the two in parallel
-    (chest wall) and Zrs. A compartment's resonance is where its reactance
-    crosses zero going up; a series fit `X = w I - E/w` through the two
-    points either side gives f0 and `zeta = R / (2 sqrt(E I))`. This is the
-    definition that gives each compartment one frequency and one damping
-    ratio; the modes below are of the coupled system and don't split that
-    way.
+    (chest wall) and Zrs. The table gives where each reactance crosses zero
+    going up (the forced-oscillation resonant frequency), and no damping
+    ratio from it: the first version fitted a series `X = w I - E/w` at the
+    crossing and took `zeta = R / (2 sqrt(E I))`, which is only right for
+    one resonator. The abdomen's modes overlap, its reactance crosses zero
+    at a shallow slope, and the fit gave 0.68 for the obese abdomen whose
+    mode is 0.38 (fixed 2026-11-29).
+  - **The compartments' own modes**: `TDescriptorSystem.Clamped(iPpl)` is a
+    copy with the pleural pressure's row replaced by p_pl = 0, which
+    uncouples the rib cage, the abdomen and the lung; `ShiftModes` on it
+    (the same five shifts) gives their modes, told apart by what moves
+    (`part`: the rib cage's volume or the abdomen's surfaces; the other is
+    rounding). Listed: the rib cage's, and the abdomen's that oscillate and
+    sweep 5 mL/mm or more at the diaphragm. This doubles the eigen-solves.
+    File rows: `<part> crossing <f0>` and `<part> mode <f_n> <f_d> <zeta>
+    <mL/mm>`; `uFreqData` raises `EFreqOldFormat` on the earlier rows and
+    the tab then computes again.
   - **Modes** (`ShiftModes`): shift-invert Arnoldi about the real shift
     `-2 pi fmax/3` and about `i w` at a quarter, half, three quarters and
     all of fmax (80 vectors each), merged by eigenvalue, keeping residuals
@@ -794,22 +805,55 @@ solid, frequency and time domain both, and a FEM4 example. Units:
     diaphragm's and the rib cage takes up most of the rest, so a mode can't
     be called the thorax's or the abdomen's by volume: they are labelled
     "abdomen <-> chest", or a wall or diaphragm wave when under 1 mL/mm.
-  - **70 kg torso** (144 s, 47189 unknowns): rib cage 567 /min (9.45 Hz),
-    zeta 0.079; abdomen 349 /min (5.81 Hz), zeta 1.70 (overdamped, as the
-    drag for a slim patient intends); chest wall 567 /min, zeta 0.080 (the
-    rib cage's: there the abdomen's 2.5 cmH2O/(L/s) is in parallel with
-    the rib cage's 0.04); respiratory system 414 /min (6.91 Hz, the known 6.9), zeta
-    1.66. The modes reproduce `--eigvm=3.5` to every digit (decay 13.8 /s;
-    6.050 Hz zeta 0.823; 6.562 Hz zeta 0.617, now converged to 1e-14 from
-    the imaginary shifts). Box: abdomen 369 /min, zeta 1.26.
-  - **1.80 m, 120 kg, 40 % fat** (744 s, 135952 unknowns, drag 15 /s):
-    abdomen 228 /min (3.80 Hz), zeta 0.68; rib cage 515 /min (8.59 Hz),
-    zeta 0.079; chest wall 514 /min; respiratory system 441 /min (7.35 Hz),
-    zeta 2.6. The coupled abdominal mode is f_n 4.02 Hz, f_d 3.80 Hz
-    (228 /min), zeta 0.33, 28 mL/mm: the same frequency as the impedance's
-    crossing, but half its damping ratio. Why the two damping ratios differ
-    wasn't looked into. The user's
-    measurements were 180-220 /min, zeta 0.2-0.5.
+  - **70 kg torso** (184 s, 47189 unknowns): reactance zeros at rib cage
+    567 /min (9.45 Hz), abdomen 349 /min, chest wall 567 /min (the rib
+    cage's: there the abdomen's 2.5 cmH2O/(L/s) is in parallel with the rib
+    cage's 0.04), respiratory system 414 /min (6.91 Hz, the known 6.9). Own
+    modes: rib cage f_n 571 /min (9.51 Hz), zeta 0.078; abdomen f_n
+    344 /min (5.73 Hz), f_d 186 /min, zeta 0.84, 10 mL/mm (heavily damped,
+    as the drag for a slim patient intends). The coupled modes reproduce
+    `--eigvm=3.5` to every digit (decay 13.8 /s; 6.050 Hz zeta 0.823;
+    6.562 Hz zeta 0.617). Box: abdomen crossing 369 /min, own mode f_n
+    356 /min, f_d 209 /min, zeta 0.81.
+  - **1.80 m, 120 kg, 40 % fat** (904 s, 135952 unknowns, drag 15 /s):
+    reactance zeros at abdomen 228 /min, rib cage 515 /min, chest wall
+    514 /min, respiratory system 441 /min. Own modes: rib cage f_n
+    518 /min (8.64 Hz), zeta 0.078; abdomen f_n 207 /min (3.45 Hz), f_d
+    191 /min (3.18 Hz), zeta 0.38, 36 mL/mm, then 315 /min zeta 0.21
+    (15 mL/mm), 443 /min zeta 0.14 and 477 /min zeta 0.12. A rational
+    (AAA) fit to the abdomen's impedance sweep has the same first two
+    zeros, which is how the series fit's error was found. Coupled to the
+    rib cage and lung the first becomes f_n 4.02 Hz, f_d 3.80 Hz
+    (228 /min), zeta 0.33, 28 mL/mm; that f_d equalling the reactance
+    crossing looks like chance. The user's measurements were
+    180-220 /min, zeta 0.2-0.5.
+  - **No gain in minute volume at the abdominal resonance** (2026-11-29;
+    `hfjvrun --vfile` with the new `--vmin --vmax --vstep`, `--harm=10`,
+    each torso with `--alpha` 15 and 70, `mesh/vent_*.csv`). 120 kg: f x VT
+    is 24.4-25.9 L/min from 100 to 400 /min, rising smoothly, with no
+    bump at 190-230 /min; VT with the resonance is within 1.1 % of VT
+    without it at every rate. The resonance moves the tidal volume, not
+    its size: at 200 /min the diaphragm carries 50 of 124 mL against 21 of
+    124 mL when damped. 70 kg: the same within 2 %, 60-600 /min. The
+    obese pair took 25 and 16 min.
+  - **Head up 5, 10, 15 degrees, obese torso** (2026-11-29; `hfjvrun
+    --tilt=<deg> [--tiltlung]`, `mesh/freq_h180_w120_f40_tilt*.txt`,
+    `mesh/vent_120_tilt*.csv`). `--tilt` turns the abdomen's gravity
+    towards the feet (`F.G`); `TiltFRC` applies the tilt's change of
+    hydrostatic pressure `rho dg . x` on the diaphragm and wall as a static
+    load (solved at 0.25 Hz) for the rise in FRC: 26, 54, 82 mL on 1.33 L.
+    `--tiltlung` (`TiltLung`) then moves lung E and Raw with FRC by the BMI
+    ratios as powers of the FRC ratio (an assumption): at 15 degrees E
+    10.0 -> 9.6, Raw 2.79 -> 2.59. Almost nothing changes: the abdomen's
+    own mode goes from f_n 206.7 to 207.6 /min, zeta 0.384 to 0.381; the
+    coupled mode's f_d 227.7 to 228.1 /min, zeta 0.327 to 0.326; rib cage
+    unchanged; Zrs's reactance zero 441 to 436 /min and its resistance at
+    200 /min 3.10 to 2.89 (the assumed Raw). Minute volume rises 0.4-0.6 %
+    per 5 degrees at every rate (24.81 to 25.14 L/min at 200 /min), again
+    the assumed Raw. Gravity's part is small because rho g sin 15 is
+    2.5 kPa/m against the foundation's 44 kPa/m. Not modelled: the rib
+    cage's weight, wall tension or drag changing with posture,
+    recruitment. Three runs in parallel took 59 min.
 
 
 ### `FEM4/Examples/LeftVentricle`
