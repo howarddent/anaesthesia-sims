@@ -193,7 +193,7 @@ type
     FRef : Double;
     TissueFMin, TissueFMax : Double; // Hz, the relaxation bank's range
     TissuePerDecade : Integer;
-    VD : Double;            // L, anatomical dead space below the jet
+    VD : Double;            // L, anatomical dead space below the jet (DeadSpaceBelowJet)
     // jet
     Cannula : TJetCath;
     JetSource : TJetSource;
@@ -270,9 +270,25 @@ type
   end;
 
 
+{ The anatomical dead space below a jet in the trachea, L, from height (m):
+  the whole of it by Hart, Orzalesi and Cook (J Appl Physiol 1963;18:519;
+  Fowler's method, 73 normal subjects of 4-42 years, r 0.917),
+  VD mL = 7.585e-4 x height(cm)^2.363, less the extrathoracic 72 mL of
+  Nunn, Campbell and Peckett (J Appl Physiol 1959;14:174). 79 mL at 1.75 m.
+  By height, not weight: weight does not predict it (Brewer and Orr,
+  Respir Care 2008;53:885). }
+function DeadSpaceBelowJet(HeightM : Double) : Double;
+
 function DefaultThoraxParams : TThoraxParams;
 
 implementation
+
+function DeadSpaceBelowJet(HeightM : Double) : Double;
+const
+  Extrathoracic = 72;   // mL
+begin
+  Result := (7.585e-4 * Power(100 * HeightM, 2.363) - Extrathoracic) * 1e-3;
+end;
 
 function DefaultThoraxParams : TThoraxParams;
 begin
@@ -293,7 +309,7 @@ begin
     Edi := 8.0;  Rdi := 0.5; Idi := 0.02;
     EtaL := 0.15; EtaCW := 0.15; FRef := 0.25;
     TissueFMin := 1e-3; TissueFMax := 1e3; TissuePerDecade := 3;
-    VD := 0.12;
+    VD := DeadSpaceBelowJet(1.75);
     Cannula := Biro;
     JetSource := jsMeasured;
     // a typical setting: 2 bar gauge, 200 /min, I:E 1:1

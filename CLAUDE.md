@@ -827,6 +827,16 @@ solid, frequency and time domain both, and a FEM4 example. Units:
     (228 /min), zeta 0.33, 28 mL/mm; that f_d equalling the reactance
     crossing looks like chance. The user's measurements were
     180-220 /min, zeta 0.2-0.5.
+  - **Dead space below the jet** (2026-11-30; `DeadSpaceBelowJet` in
+    `uThorax.pas`, `hfjvrun --vd=<mL>`): was a fixed 120 mL; now Hart,
+    Orzalesi and Cook 1963's height equation, `7.585e-4 x height(cm)^2.363`
+    mL, less Nunn, Campbell and Peckett 1959's 72 mL extrathoracic, from
+    `--height`: 79 mL at 1.75 m, 90 mL at 1.80 m. By height because weight
+    does not predict it (Brewer and Orr 2008). It only enters VT/VD and the
+    CSV's dead space column, not the mechanics. VT falls below it at about
+    355 /min on the 70 kg torso and 279 /min on the obese one (were about
+    225 and 205 with 120 mL). The `mesh/vent_*.csv` from the 29th had their
+    VD column rewritten to match, not rerun.
   - **No gain in minute volume at the abdominal resonance** (2026-11-29;
     `hfjvrun --vfile` with the new `--vmin --vmax --vstep`, `--harm=10`,
     each torso with `--alpha` 15 and 70, `mesh/vent_*.csv`). 120 kg: f x VT

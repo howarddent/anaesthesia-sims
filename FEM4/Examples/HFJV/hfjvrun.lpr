@@ -77,6 +77,10 @@ program hfjvrun;
            ones, and held there above), --steps (also time-step the
            chosen rate as a check), --harm=<n> (30, harmonics per cycle;
            VT within ~1 % of 60).
+           --vd=<mL>, the anatomical dead space below the jet, which only
+           VT/VD and the files' dead space column use; by default from
+           --height (uThorax's DeadSpaceBelowJet: Hart 1963's height
+           equation less 72 mL extrathoracic, 79 mL at 1.75 m),
            --tilt=<degrees> (0), head up: gravity turns towards the feet
            in the torso's abdomen (g cos on the anterior wall, g sin on
            the diaphragm, in the surfaces' gravity term). With --tiltlung
@@ -1405,6 +1409,9 @@ begin
   P0.EtaCW := Opt('etacw', P0.EtaCW);
   P0.Freq := Opt('rate', 200) / 60;
   P0.Ti := 1 / (1 + Opt('ie', 1));
+  P0.VD := Opt('vd', 1000 * DeadSpaceBelowJet(Opt('height', 1.75))) / 1000;
+  WriteLn(Format('Dead space below the jet: %.0f mL%s', [1000 * P0.VD,
+    IfThen(StrOpt('vd') = '', Format(' (Hart 1963 at %.2f m, less 72 mL extrathoracic)', [Opt('height', 1.75)]), ' (--vd)')]));
   P0.Cannula := TJetCath(Round(Opt('cannula', Ord(P0.Cannula))));
   if Flag('calculated') then P0.JetSource := jsCalculated;
   if Flag('nopump') then P0.JetPump := False;
