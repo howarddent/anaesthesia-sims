@@ -838,6 +838,17 @@ solid, frequency and time domain both, and a FEM4 example. Units:
     (228 /min), zeta 0.33, 28 mL/mm; that f_d equalling the reactance
     crossing looks like chance. The user's measurements were
     180-220 /min, zeta 0.2-0.5.
+  - **The same man under the new drag, 6 /s** (2026-12-01, the P620,
+    435 s, 79502 unknowns; `--eigvm=3.5 --alpha=15` on this build gives
+    the 15 /s coupled mode above to 0.3 %). Reactance zeros: abdomen
+    206 /min (was 228), rib cage 515, chest wall 514, respiratory system
+    441, unchanged. Own modes: rib cage unchanged (518 /min, zeta 0.078);
+    abdomen f_n 203 /min (3.39 Hz), f_d 200 /min, zeta 0.19 (was 0.38),
+    36 mL/mm, then 313 /min zeta 0.11 (15 mL/mm), 447 /min zeta 0.079 and
+    478 /min zeta 0.067. Coupled: f_n 3.94 Hz, f_d 3.88 Hz (233 /min),
+    zeta 0.17, 28 mL/mm, 57 % of it on the wall. The drag halves zeta and
+    barely moves f_n; the abdomen's reactance zero drops 22 /min to sit
+    at its own mode.
   - **Dead space below the jet** (2026-11-30; `DeadSpaceBelowJet` in
     `uThorax.pas`, `hfjvrun --vd=<mL>`): was a fixed 120 mL; now Hart,
     Orzalesi and Cook 1963's height equation, `7.585e-4 x height(cm)^2.363`
