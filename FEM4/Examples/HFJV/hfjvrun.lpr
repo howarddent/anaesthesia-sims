@@ -73,8 +73,8 @@ program hfjvrun;
            --alpha=<1/s>, the abdominal drag; by default it follows
            --abfat (DragForFat: 70 /s at 20 % fat or less, overdamping the
            abdominal mode as measured in slim patients, falling
-           log-linearly to 15 /s at 40 %, zeta ~0.35 as measured in obese
-           ones, and held there above), --steps (also time-step the
+           log-linearly to 6 /s at 33 %, zeta ~0.18 as measured in an
+           obese man, and held there above), --steps (also time-step the
            chosen rate as a check), --harm=<n> (30, harmonics per cycle;
            VT within ~1 % of 60).
            --vd=<mL>, the anatomical dead space below the jet, which only
@@ -163,8 +163,12 @@ const
   // 0.17/0.27/0.45/0.79, f_n 3.6-4.2 Hz; and on 1.75 m 67 kg at 10 %:
   // 0.18/0.48/0.83 at 5/20/40, 0.96 at 50, overdamped at 70. Body size and
   // fat as otherwise modelled barely move zeta, so the drag carries it.
+  // The obese end point is one patient (2026-12-01): 103 kg, 1.76 m, 33 %
+  // body fat, abdominal resonance 239 /min with zeta 0.184. At --abfat=33
+  // the exact modes give zeta 0.185 (f_n 3.90 Hz, f_d 230 /min) at 6.3 /s;
+  // it was 15 /s at 40 % fat, which gave this man zeta 0.52.
   DragLean = 70;  FatLean = 0.20;   // 1/s, at and below this fat fraction
-  DragObese = 15; FatObese = 0.40;  // 1/s, zeta ~0.35; at and above
+  DragObese = 6;  FatObese = 0.33;  // 1/s, zeta ~0.18; at and above
 
   // The chest at a high BMI, as obese over normal-weight ratios in
   // anaesthetised, paralysed supine adults. They apply in full at

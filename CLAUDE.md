@@ -685,8 +685,18 @@ solid, frequency and time domain both, and a FEM4 example. Units:
   alpha 5/20/40 /s gives zeta about 0.17/0.46/0.8, overdamped from about
   55-60 /s, f_n rising from 3.6 to ~5 Hz near critical). So `DragForFat`
   in `hfjvrun.lpr` sets alpha = 70 /s at `--abfat` 20 % or less, falling
-  log-linearly to 15 /s at 40 % and held beyond. The anchors (which fat
-  fraction counts as slim or obese) are my choice, not measured. Checks:
+  log-linearly to 6 /s at 33 % and held beyond. The slim anchor is my
+  choice, not measured.
+  - **The obese anchor is one patient** (2026-12-01; it was 15 /s at 40 %).
+    The user measured a 103 kg, 1.76 m man with 33 % body fat: abdominal
+    resonance 239 /min (3.98 Hz), zeta 0.184. The model's body fat for
+    him is also 33 % (Al-Sallami). With `--abfat=33` (whole-body fat taken
+    for the abdomen's) the exact modes (`--eigvm=3.5`) give f_n 4.09 Hz
+    and zeta 0.52 under the old rule (25.7 /s); 6.3 /s gives f_n 3.90 Hz,
+    f_d 230 /min, zeta 0.185. So the frequency was right and the damping
+    nearly 3x too high. New rule, same man: 20 % overdamped (70 /s), 26.5 %
+    zeta 0.43 (20.5 /s), 33 % and 40 % zeta 0.18 (f_d 230 and 226 /min).
+    The figures below were run under the old rule and not rerun. Checks:
   the default 70 kg man's abdominal mode becomes a real root (decay
   13.8 /s); 30 % fat (32 /s) gives f_n 3.88 Hz, zeta 0.71; the 1.80 m
   120 kg torso at 40 % gives f_n 3.69, f_d 3.44 Hz (206 /min), zeta 0.36.
@@ -745,8 +755,8 @@ solid, frequency and time domain both, and a FEM4 example. Units:
     sits below the first mode, which falls at about 266 /min.
     **These modes were all run at alpha 5 /s**, before `DragForFat` was
     added, so they match `--alpha=5`. With the default drag, 46 % fat
-    gets 15 /s and the 70 kg man 70 /s, so the zetas above would be much
-    higher (70 kg overdamped). They were not rerun.
+    gets 6 /s (15 /s before 2026-12-01) and the 70 kg man 70 /s, so the
+    70 kg man would be overdamped. They were not rerun.
 - `HFJVView` (`HFJVView.lpi`, `uWallAnim`/`uWallView`/`uHFJVViewForm`;
   `lazbuild --ws=gtk2`): `anim_wall.py`'s animation as a Lazarus program.
   It reads an `--anim` file (default `mesh/wall_anim_200.txt`) and draws
@@ -815,7 +825,8 @@ solid, frequency and time domain both, and a FEM4 example. Units:
     `--eigvm=3.5` to every digit (decay 13.8 /s; 6.050 Hz zeta 0.823;
     6.562 Hz zeta 0.617). Box: abdomen crossing 369 /min, own mode f_n
     356 /min, f_d 209 /min, zeta 0.81.
-  - **1.80 m, 120 kg, 40 % fat** (904 s, 135952 unknowns, drag 15 /s):
+  - **1.80 m, 120 kg, 40 % fat** (904 s, 135952 unknowns, drag 15 /s,
+    the rule before 2026-12-01; it is now 6 /s):
     reactance zeros at abdomen 228 /min, rib cage 515 /min, chest wall
     514 /min, respiratory system 441 /min. Own modes: rib cage f_n
     518 /min (8.64 Hz), zeta 0.078; abdomen f_n 207 /min (3.45 Hz), f_d
