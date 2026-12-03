@@ -859,6 +859,32 @@ solid, frequency and time domain both, and a FEM4 example. Units:
     355 /min on the 70 kg torso and 279 /min on the obese one (were about
     225 and 205 with 120 mL). The `mesh/vent_*.csv` from the 29th had their
     VD column rewritten to match, not rerun.
+  - **CO2: effective alveolar ventilation and steady PaCO2** (2026-12-03;
+    `AlveolarVentHFV`, `PaCO2HFV` in `uThorax.pas`; `hfjvrun --vco2=<mL/min>`
+    (200); `TCycleSummary.VA`/`PaCO2`; the sweep's last two columns and the
+    `--vfile` CSV's `VA_Lmin,VCO2_mLmin,PaCO2_kPa`; `plot_paco2.py`).
+    Like VD, post-processing only: nothing feeds back into the mechanics.
+    - **VA**: Krogh's `f (VT - VD)` while VT > 1.2 VD, then Venegas, Hales
+      and Strieder's HFV equation `0.13 (VT/VD)^1.2 f VT` (J Appl Physiol
+      1986;60:1025, constants checked against the abstract: eucapnic HFV in
+      rat, rabbit, monkey, dog, man and horse, R 0.94). The two meet at
+      VT = 1.2 VD to 3 %. Their data are mostly oscillators with VD the whole
+      conducting airway; here VD is the dead space below the jet.
+    - **PaCO2** = 0.115 VCO2 / VA (kPa; mL/min STPD, L/min BTPS): alveolar
+      taken as arterial, no alveolar dead space, entrained gas CO2-free.
+    - **Why Venegas**: a first attempt interpolated `f VT^2/(VT + VD)`, my
+      own formula with an unsupported coefficient of 1; it kept the 103 kg
+      man at 1.1-2.2 kPa at every rate, far more transport below VD than
+      Venegas gives (2-4 L/min there, against 10+).
+    - **103 kg, 1.76 m, 33 % fat, 2 bar, VCO2 200** (`mesh/vent_103_h176_f33.csv`,
+      the torso, 85 min; the CO2 columns added afterwards by the same
+      formula, not rerun; `mesh/co2_103_h176_f33_paco2.png`, `_vco2.png`):
+      VD 81.5 mL, VT = VD at 327 /min, the 1.2 VD transition at 272 /min.
+      PaCO2 1.3 kPa at 100 /min, 2.3 at 200, 4.5 at 260, **5.3 at 277**, 6.0
+      at 300, 8.6 at 400, ~11.3 at 500-600. So at 2 bar he needs under about
+      275 /min to stay eucapnic; Krogh alone has no steady state past about
+      330 /min. Checked: the lumped model's CSV against a Python evaluation
+      of the same formula, to rounding.
   - **No gain in minute volume at the abdominal resonance** (2026-11-29;
     `hfjvrun --vfile` with the new `--vmin --vmax --vstep`, `--harm=10`,
     each torso with `--alpha` 15 and 70, `mesh/vent_*.csv`). 120 kg: f x VT

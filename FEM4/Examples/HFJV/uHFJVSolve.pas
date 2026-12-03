@@ -92,6 +92,8 @@ type
     JetVol, EntrainVol, ExhaledVol : Double; // L per cycle
     FVT2 : Double;              // L^2/s
     VTVD : Double;
+    VA : Double;                // L/min, effective alveolar ventilation (AlveolarVentHFV)
+    PaCO2 : Double;             // kPa, steady, at Th.P.VCO2 (PaCO2HFV)
   end;
 
   { The outputs CycleByHarmonics needs from each frequency's response,
@@ -599,6 +601,8 @@ begin
     ExhaledVol := ExhaledVol / Litre;
     FVT2 := Th.P.Freq * Sqr(VT);
     VTVD := VT / Th.P.VD;
+    VA := AlveolarVentHFV(Th.P.Freq, VT, Th.P.VD);
+    PaCO2 := PaCO2HFV(Th.P.VCO2, VA);
   end;
 end;
 

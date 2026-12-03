@@ -194,6 +194,7 @@ type
     TissueFMin, TissueFMax : Double; // Hz, the relaxation bank's range
     TissuePerDecade : Integer;
     VD : Double;            // L, anatomical dead space below the jet (DeadSpaceBelowJet)
+    VCO2 : Double;          // mL/min STPD, CO2 production, for the steady PaCO2 (PaCO2HFV)
     // jet
     Cannula : TJetCath;
     JetSource : TJetSource;
@@ -279,6 +280,21 @@ type
   Respir Care 2008;53:885). }
 function DeadSpaceBelowJet(HeightM : Double) : Double;
 
+{ Effective alveolar ventilation, L/min BTPS, from the rate (Hz), the tidal
+  volume and the dead space below the jet (L). Venegas, Hales and Strieder,
+  J Appl Physiol 1986;60:1025: Krogh's VA = f (VT - VD) while VT > 1.2 VD,
+  and below that their high-frequency equation VA = 0.13 (VT/VD)^1.2 f VT,
+  fitted to eucapnic HFV in six species including man (the two meet at
+  VT = 1.2 VD to within 3 %). Mostly oscillator data, with VD the whole
+  conducting airway; here the dead space below the jet. }
+function AlveolarVentHFV(FreqHz, VT, VD : Double) : Double;
+
+{ Steady arterial PCO2, kPa, for a CO2 production VCO2 (mL/min STPD) and an
+  alveolar ventilation VA (L/min BTPS): PaCO2 = 0.115 VCO2 / VA (the
+  alveolar ventilation equation, 0.863 in mmHg). Alveolar PCO2 taken as
+  arterial, no alveolar dead space, entrained gas free of CO2. }
+function PaCO2HFV(VCO2, VA : Double) : Double;
+
 function DefaultThoraxParams : TThoraxParams;
 
 implementation
@@ -288,6 +304,19 @@ const
   Extrathoracic = 72;   // mL
 begin
   Result := (7.585e-4 * Power(100 * HeightM, 2.363) - Extrathoracic) * 1e-3;
+end;
+
+function AlveolarVentHFV(FreqHz, VT, VD : Double) : Double;
+begin
+  if VT > 1.2 * VD then
+    Result := 60 * FreqHz * (VT - VD)
+  else
+    Result := 60 * 0.13 * Power(VT / VD, 1.2) * FreqHz * VT;
+end;
+
+function PaCO2HFV(VCO2, VA : Double) : Double;
+begin
+  if VA > 0 then Result := 0.115 * VCO2 / VA else Result := Infinity;
 end;
 
 function DefaultThoraxParams : TThoraxParams;
@@ -310,6 +339,7 @@ begin
     EtaL := 0.15; EtaCW := 0.15; FRef := 0.25;
     TissueFMin := 1e-3; TissueFMax := 1e3; TissuePerDecade := 3;
     VD := DeadSpaceBelowJet(1.75);
+    VCO2 := 200;
     Cannula := Biro;
     JetSource := jsMeasured;
     // a typical setting: 2 bar gauge, 200 /min, I:E 1:1

@@ -11,8 +11,10 @@ program hfjvrun;
        measures, for comparison with the literature;
     3. a sweep of rate at the chosen pressure and I:E: tidal volume, how
        much of it the diaphragm carries, mean and peak alveolar pressure,
-       mean tracheal pressure, jet and entrained volumes per cycle, VT/VD
-       and f VT^2;
+       mean tracheal pressure, jet and entrained volumes per cycle, VT/VD,
+       f VT^2, the effective alveolar ventilation and the steady PaCO2
+       (uThorax's AlveolarVentHFV: Krogh, then Venegas 1986 below
+       VT = 1.2 VD; PaCO2HFV);
     4. at the chosen rate, the anterior abdominal wall's motion at the
        fundamental along the midline from diaphragm to pelvis -
        amplitude and phase, which show the gravity-tension waves and
@@ -77,8 +79,9 @@ program hfjvrun;
            obese man, and held there above), --steps (also time-step the
            chosen rate as a check), --harm=<n> (30, harmonics per cycle;
            VT within ~1 % of 60).
+           --vco2=<mL/min> (200), CO2 production, for the PaCO2 column,
            --vd=<mL>, the anatomical dead space below the jet, which only
-           VT/VD and the files' dead space column use; by default from
+           VT/VD, VA, PaCO2 and the files' dead space column use; by default from
            --height (uThorax's DeadSpaceBelowJet: Hart 1963's height
            equation less 72 mL extrathoracic, 79 mL at 1.75 m),
            --tilt=<degrees> (0), head up: gravity turns towards the feet
@@ -387,7 +390,7 @@ begin
   // solved once however many rates share it as a harmonic
   Cache := TResponseCache.Create;
   WriteLn(Format('Sweep of rate at %.1f bar, I:E 1:%.2g (Ti %.2f):', [P0.DrivingP, (1 - P0.Ti) / P0.Ti, P0.Ti]));
-  WriteLn(' rate/min   VT mL  dia %  PAmean PAmax PAmin  Ptmean  jet mL entr mL  VT/VD  fVT2 L2/s');
+  WriteLn(' rate/min   VT mL  dia %  PAmean PAmax PAmin  Ptmean  jet mL entr mL  VT/VD  fVT2 L2/s  VA L/min PaCO2 kPa');
   for i := 0 to High(Rates) do
   begin
     P := P0;
@@ -395,9 +398,9 @@ begin
     Th.P := P;   // only the forcing changes with rate: no rebuild needed
     C := CycleByHarmonics(Sys, Th, NHarm, 600, Cache);
     S := Summarise(C, Th);
-    WriteLn(Format('  %5d   %7.1f  %5.0f  %6.2f %5.2f %5.2f  %6.2f  %6.1f  %6.1f  %5.2f   %7.4f',
+    WriteLn(Format('  %5d   %7.1f  %5.0f  %6.2f %5.2f %5.2f  %6.2f  %6.1f  %6.1f  %5.2f   %7.4f  %7.2f  %7.2f',
       [Rates[i], 1000 * S.VT, 100 * S.VTdi / S.VT, S.PAmean, S.PAmax, S.PAmin, S.Ptmean,
-       1000 * S.JetVol, 1000 * S.EntrainVol, S.VTVD, S.FVT2]));
+       1000 * S.JetVol, 1000 * S.EntrainVol, S.VTVD, S.FVT2, S.VA, S.PaCO2]));
   end;
   Th.P := P0;
   Cache.Free;
@@ -497,7 +500,7 @@ begin
   Cache := TResponseCache.Create;
   AssignFile(Fo, Fn);
   ReWrite(Fo);
-  WriteLn(Fo, 'rate_min,VT_mL,VTdi_mL,VD_mL,PAmean,PAmax,jet_mL,entrained_mL,Ptmean,Ptmax');
+  WriteLn(Fo, 'rate_min,VT_mL,VTdi_mL,VD_mL,PAmean,PAmax,jet_mL,entrained_mL,Ptmean,Ptmax,VA_Lmin,VCO2_mLmin,PaCO2_kPa');
   r := Round(Opt('vmin', 40));
   r1 := Round(Opt('vmax', 900));
   dr := Max(1, Round(Opt('vstep', 20)));
@@ -508,9 +511,9 @@ begin
     Th.P := P;
     C := CycleByHarmonics(Sys, Th, nh, 600, Cache);
     S := Summarise(C, Th);
-    WriteLn(Fo, Format('%d,%.3f,%.3f,%.1f,%.4f,%.4f,%.3f,%.3f,%.4f,%.4f',
+    WriteLn(Fo, Format('%d,%.3f,%.3f,%.1f,%.4f,%.4f,%.3f,%.3f,%.4f,%.4f,%.4f,%.0f,%.4f',
       [r, 1000 * S.VT, 1000 * S.VTdi, 1000 * P.VD, S.PAmean, S.PAmax,
-       1000 * S.JetVol, 1000 * S.EntrainVol, S.Ptmean, S.Ptmax]));
+       1000 * S.JetVol, 1000 * S.EntrainVol, S.Ptmean, S.Ptmax, S.VA, P.VCO2, S.PaCO2]));
     Write(#13'  ', r, ' /min');
     Inc(r, dr);
   end;
@@ -1416,6 +1419,7 @@ begin
   P0.VD := Opt('vd', 1000 * DeadSpaceBelowJet(Opt('height', 1.75))) / 1000;
   WriteLn(Format('Dead space below the jet: %.0f mL%s', [1000 * P0.VD,
     IfThen(StrOpt('vd') = '', Format(' (Hart 1963 at %.2f m, less 72 mL extrathoracic)', [Opt('height', 1.75)]), ' (--vd)')]));
+  P0.VCO2 := Opt('vco2', P0.VCO2);
   P0.Cannula := TJetCath(Round(Opt('cannula', Ord(P0.Cannula))));
   if Flag('calculated') then P0.JetSource := jsCalculated;
   if Flag('nopump') then P0.JetPump := False;
