@@ -2327,7 +2327,13 @@ ventilator logic, `uAsthmaVentForm.pas`'s the window.
   4). Presets: normal; status asthmaticus (tone 0.8, wall x 3, 10 %
   spread); after salbutamol (0.6); near-fatal (0.9). Heliox as stage 8.
   The muscles are spontrun's half-sine at the patient's own rate, with
-  8 % jitter of the period; effort 0 is paralysed.
+  8 % jitter of the period; effort 0 is paralysed. Since 2026-12-05 it
+  is a true half sine (peak at mid Ti, zero at its end) with default
+  peak 15 cmH2O; before, a quarter sine peaking at the end of Ti then
+  decaying over 0.15 s, default 8, which gave only a shallow pleural dip
+  (+4 to -2.5 cmH2O) that merged into expiration (the user's complaint).
+  Now each effort takes pleural pressure from about +5 to -9. The "Seen
+  in runs" figures below are from the old effort.
 - **Flow-volume loop** (2026-11-27): a fifth plot to the right of the
   pressure and flow traces, the last 4 breaths in the window (oldest
   palest, the breath in progress thick, so it grows live), flow against

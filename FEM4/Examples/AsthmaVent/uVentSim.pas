@@ -31,9 +31,10 @@ unit uVentSim;
   effort that starts in expiration and ends without a trigger is counted
   as missed.
 
-  PATIENT   the inspiratory muscle pressure of spontrun: a half-sine of
-  the set peak over Ti = TiFrac x period, decaying with time constant
-  0.15 s after it, at the patient's own rate with an 8 % jitter of the
+  PATIENT   the inspiratory muscle pressure of spontrun: a half sine of
+  the set peak over Ti = TiFrac x period (peak at mid Ti, zero at its end;
+  until 2026-12-05 it was a quarter sine peaking at the end of Ti and
+  then decaying with time constant 0.15 s), at the patient's own rate with an 8 % jitter of the
   period. Effort 0 is a paralysed patient. Pleural pressure (mid-height)
   is the chest wall's recoil less the muscle pressure.
 
@@ -220,7 +221,7 @@ end;
 function DefaultPatientSettings: TPatientSettings;
 begin
   Result.Tone := 0.8; Result.AsthmaWall := True; Result.Heliox := False; Result.Supine := True;
-  Result.Effort := 8; Result.PatRate := 18; Result.PatTiFrac := 0.35;
+  Result.Effort := 15; Result.PatRate := 18; Result.PatTiFrac := 0.35;
 end;
 
 { ---------------------------------------------------------------- }
@@ -246,8 +247,8 @@ begin
   ti := TiFrac * 60 / Max(1, Rate);
   if Pmax <= 0 then Exit(0);
   if tb < 0 then Result := 0
-  else if tb < ti then Result := Pmax * Sin(0.5 * Pi * tb / ti)
-  else Result := Pmax * Exp(-(tb - ti) / Tau);
+  else if tb < ti then Result := Pmax * Sin(Pi * tb / ti)   { a half sine: peak at mid Ti, 0 at its end }
+  else Result := 0;
 end;
 
 function TPatientMuscle.Ti: Double;
