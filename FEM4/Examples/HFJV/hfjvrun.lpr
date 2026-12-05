@@ -14,7 +14,8 @@ program hfjvrun;
        mean tracheal pressure, jet and entrained volumes per cycle, VT/VD,
        f VT^2, the effective alveolar ventilation and the steady PaCO2
        (uThorax's AlveolarVentHFV: Krogh, then Venegas 1986 below
-       VT = 1.2 VD; PaCO2HFV);
+       VT = 1.2 VD; PaCO2HFV, on the share not lost to alveolar dead
+       space);
     4. at the chosen rate, the anterior abdominal wall's motion at the
        fundamental along the midline from diaphragm to pelvis -
        amplitude and phase, which show the gravity-tension waves and
@@ -80,6 +81,8 @@ program hfjvrun;
            chosen rate as a check), --harm=<n> (30, harmonics per cycle;
            VT within ~1 % of 60).
            --vco2=<mL/min> (200), CO2 production, for the PaCO2 column,
+           --falv=<fraction> (0.15), alveolar dead space as a fraction of
+           alveolar ventilation (VDalv/VTalv; PaCO2HFV),
            --vd=<mL>, the anatomical dead space below the jet, which only
            VT/VD, VA, PaCO2 and the files' dead space column use; by default from
            --height (uThorax's DeadSpaceBelowJet: Hart 1963's height
@@ -500,7 +503,7 @@ begin
   Cache := TResponseCache.Create;
   AssignFile(Fo, Fn);
   ReWrite(Fo);
-  WriteLn(Fo, 'rate_min,VT_mL,VTdi_mL,VD_mL,PAmean,PAmax,jet_mL,entrained_mL,Ptmean,Ptmax,VA_Lmin,VCO2_mLmin,PaCO2_kPa');
+  WriteLn(Fo, 'rate_min,VT_mL,VTdi_mL,VD_mL,PAmean,PAmax,jet_mL,entrained_mL,Ptmean,Ptmax,VA_Lmin,FAlv,VCO2_mLmin,PaCO2_kPa');
   r := Round(Opt('vmin', 40));
   r1 := Round(Opt('vmax', 900));
   dr := Max(1, Round(Opt('vstep', 20)));
@@ -511,9 +514,9 @@ begin
     Th.P := P;
     C := CycleByHarmonics(Sys, Th, nh, 600, Cache);
     S := Summarise(C, Th);
-    WriteLn(Fo, Format('%d,%.3f,%.3f,%.1f,%.4f,%.4f,%.3f,%.3f,%.4f,%.4f,%.4f,%.0f,%.4f',
+    WriteLn(Fo, Format('%d,%.3f,%.3f,%.1f,%.4f,%.4f,%.3f,%.3f,%.4f,%.4f,%.4f,%.3f,%.0f,%.4f',
       [r, 1000 * S.VT, 1000 * S.VTdi, 1000 * P.VD, S.PAmean, S.PAmax,
-       1000 * S.JetVol, 1000 * S.EntrainVol, S.Ptmean, S.Ptmax, S.VA, P.VCO2, S.PaCO2]));
+       1000 * S.JetVol, 1000 * S.EntrainVol, S.Ptmean, S.Ptmax, S.VA, P.FAlv, P.VCO2, S.PaCO2]));
     Write(#13'  ', r, ' /min');
     Inc(r, dr);
   end;
@@ -1420,6 +1423,7 @@ begin
   WriteLn(Format('Dead space below the jet: %.0f mL%s', [1000 * P0.VD,
     IfThen(StrOpt('vd') = '', Format(' (Hart 1963 at %.2f m, less 72 mL extrathoracic)', [Opt('height', 1.75)]), ' (--vd)')]));
   P0.VCO2 := Opt('vco2', P0.VCO2);
+  P0.FAlv := Opt('falv', P0.FAlv);
   P0.Cannula := TJetCath(Round(Opt('cannula', Ord(P0.Cannula))));
   if Flag('calculated') then P0.JetSource := jsCalculated;
   if Flag('nopump') then P0.JetPump := False;

@@ -870,8 +870,18 @@ solid, frequency and time domain both, and a FEM4 example. Units:
       rat, rabbit, monkey, dog, man and horse, R 0.94). The two meet at
       VT = 1.2 VD to 3 %. Their data are mostly oscillators with VD the whole
       conducting airway; here VD is the dead space below the jet.
-    - **PaCO2** = 0.115 VCO2 / VA (kPa; mL/min STPD, L/min BTPS): alveolar
-      taken as arterial, no alveolar dead space, entrained gas CO2-free.
+    - **PaCO2** = 0.115 VCO2 / ((1 - FAlv) VA) (kPa; mL/min STPD, L/min
+      BTPS): the perfused units' gas taken as arterial, entrained gas
+      CO2-free.
+    - **Alveolar dead space** (same day, `--falv=<fraction>`, 0.15;
+      `TThoraxParams.FAlv`; the CSV's `FAlv` column): the fraction of VA
+      going to unperfused units, VDalv/VTalv as volumetric capnography
+      defines it, so it scales with the alveolar part of each breath rather
+      than adding a fixed volume, and applies to Venegas's VA too (his VD
+      is conducting airway only). 0.15 is an assumed round value for a
+      supine anaesthetised adult with healthy lungs, chosen by the user: the
+      literature reachable (Tusman 2013's abstract) gives only Bohr VD/VT,
+      0.23 awake and 0.28 anaesthetised. It raises every PaCO2 by 1/0.85.
     - **Why Venegas**: a first attempt interpolated `f VT^2/(VT + VD)`, my
       own formula with an unsupported coefficient of 1; it kept the 103 kg
       man at 1.1-2.2 kPa at every rate, far more transport below VD than
@@ -880,10 +890,12 @@ solid, frequency and time domain both, and a FEM4 example. Units:
       the torso, 85 min; the CO2 columns added afterwards by the same
       formula, not rerun; `mesh/co2_103_h176_f33_paco2.png`, `_vco2.png`):
       VD 81.5 mL, VT = VD at 327 /min, the 1.2 VD transition at 272 /min.
-      PaCO2 1.3 kPa at 100 /min, 2.3 at 200, 4.5 at 260, **5.3 at 277**, 6.0
-      at 300, 8.6 at 400, ~11.3 at 500-600. So at 2 bar he needs under about
-      275 /min to stay eucapnic; Krogh alone has no steady state past about
-      330 /min. Checked: the lumped model's CSV against a Python evaluation
+      Without alveolar dead space: PaCO2 1.3 kPa at 100 /min, 2.3 at 200,
+      4.5 at 260, **5.3 at 277**, 6.0 at 300, 8.6 at 400, ~11.3 at 500-600.
+      With FAlv 0.15 (the CSV's columns updated, not rerun): 1.5 at 100, 2.7
+      at 200, **5.3 at 261**, 7.1 at 300, 10.1 at 400, ~13 at 500-600. So at
+      2 bar he needs under about 260 /min to stay eucapnic; Krogh alone has
+      no steady state past about 330 /min. Checked: the lumped model's CSV against a Python evaluation
       of the same formula, to rounding.
   - **No gain in minute volume at the abdominal resonance** (2026-11-29;
     `hfjvrun --vfile` with the new `--vmin --vmax --vstep`, `--harm=10`,

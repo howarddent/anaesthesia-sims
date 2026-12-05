@@ -195,6 +195,7 @@ type
     TissuePerDecade : Integer;
     VD : Double;            // L, anatomical dead space below the jet (DeadSpaceBelowJet)
     VCO2 : Double;          // mL/min STPD, CO2 production, for the steady PaCO2 (PaCO2HFV)
+    FAlv : Double;          // alveolar dead space as a fraction of alveolar ventilation (VDalv/VTalv)
     // jet
     Cannula : TJetCath;
     JetSource : TJetSource;
@@ -289,11 +290,16 @@ function DeadSpaceBelowJet(HeightM : Double) : Double;
   conducting airway; here the dead space below the jet. }
 function AlveolarVentHFV(FreqHz, VT, VD : Double) : Double;
 
-{ Steady arterial PCO2, kPa, for a CO2 production VCO2 (mL/min STPD) and an
-  alveolar ventilation VA (L/min BTPS): PaCO2 = 0.115 VCO2 / VA (the
-  alveolar ventilation equation, 0.863 in mmHg). Alveolar PCO2 taken as
-  arterial, no alveolar dead space, entrained gas free of CO2. }
-function PaCO2HFV(VCO2, VA : Double) : Double;
+{ Steady arterial PCO2, kPa, for a CO2 production VCO2 (mL/min STPD), an
+  alveolar ventilation VA (L/min BTPS) and an alveolar dead space FAlv, the
+  fraction of VA going to unperfused units (VDalv/VTalv, as volumetric
+  capnography defines it): PaCO2 = 0.115 VCO2 / ((1 - FAlv) VA), the
+  alveolar ventilation equation (0.863 in mmHg) on the perfused units'
+  share. Their gas is taken as arterial; entrained gas is free of CO2. The
+  same fraction applies below VT = 1.2 VD, to Venegas's VA. Default 0.15
+  (TThoraxParams.FAlv), an assumed round value for a supine anaesthetised
+  adult with healthy lungs. }
+function PaCO2HFV(VCO2, VA, FAlv : Double) : Double;
 
 function DefaultThoraxParams : TThoraxParams;
 
@@ -314,9 +320,10 @@ begin
     Result := 60 * 0.13 * Power(VT / VD, 1.2) * FreqHz * VT;
 end;
 
-function PaCO2HFV(VCO2, VA : Double) : Double;
+function PaCO2HFV(VCO2, VA, FAlv : Double) : Double;
 begin
-  if VA > 0 then Result := 0.115 * VCO2 / VA else Result := Infinity;
+  if (VA > 0) and (FAlv < 1) then Result := 0.115 * VCO2 / ((1 - FAlv) * VA)
+  else Result := Infinity;
 end;
 
 function DefaultThoraxParams : TThoraxParams;
@@ -340,6 +347,7 @@ begin
     TissueFMin := 1e-3; TissueFMax := 1e3; TissuePerDecade := 3;
     VD := DeadSpaceBelowJet(1.75);
     VCO2 := 200;
+    FAlv := 0.15;
     Cannula := Biro;
     JetSource := jsMeasured;
     // a typical setting: 2 bar gauge, 200 /min, I:E 1:1

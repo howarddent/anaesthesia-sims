@@ -4,7 +4,9 @@
 The effective alveolar ventilation is uThorax's AlveolarVentHFV: Krogh's
 VA = f (VT - VD) while VT > 1.2 VD, then Venegas, Hales and Strieder's
 high-frequency equation VA = 0.13 (VT/VD)^1.2 f VT (J Appl Physiol
-1986;60:1025). PaCO2 = 0.115 VCO2 / VA (kPa, VCO2 mL/min STPD, VA L/min).
+1986;60:1025). PaCO2 = 0.115 VCO2 / ((1 - FAlv) VA) (kPa, VCO2 mL/min STPD,
+VA L/min), FAlv the alveolar dead space as a fraction of VA (the CSV's
+FAlv column; 0 if absent).
 Krogh alone, with no transport once VT < VD, is drawn dashed for comparison.
 
 Writes <prefix>paco2.png (PaCO2 at the file's VCO2) and <prefix>vco2.png
@@ -39,12 +41,14 @@ def main():
     m = d['rate_min'] <= fmax
     f, vt, vd = d['rate_min'][m], d['VT_mL'][m], d['VD_mL'][0]
     VA, P, vco2 = d['VA_Lmin'][m], d['PaCO2_kPa'][m], d['VCO2_mLmin'][0]
-    krogh = f * np.maximum(vt - vd, 0) / 1000
+    falv = d['FAlv'][0] if 'FAlv' in d.dtype.names else 0.0
+    VA = (1 - falv) * VA                  # perfused share
+    krogh = (1 - falv) * f * np.maximum(vt - vd, 0) / 1000
     Pk = np.where(krogh > 0, 0.115 * vco2 / np.maximum(krogh, 1e-9), np.inf)
     ft = cross(f, vt, 1.2 * vd)
     sub = (opts.get('patient', 'supine adult') + '\n'
            + opts.get('setting', '2 bar, I:E 1:1, Biro cannula')
-           + '; dead space below the jet %.1f mL' % vd)
+           + '; dead space below the jet %.1f mL, alveolar %.0f %%' % (vd, 100 * falv))
 
     def frame(ylab, ymax, title, ly):
         fig, a = plt.subplots(figsize=(9, 5.5))
@@ -99,7 +103,7 @@ def main():
     a.plot([0, f[0]], [0, K * VA[0]], color='#2a78d6', lw=1, ls=':')
     b = a.twinx()
     b.set_ylim(0, 1100 / K)
-    b.set_ylabel('effective alveolar ventilation, L/min (BTPS)', color=MUTED)
+    b.set_ylabel('perfused alveolar ventilation, L/min (BTPS)', color=MUTED)
     b.tick_params(colors=MUTED)
     b.spines['top'].set_visible(False)
     a.legend(frameon=False, loc='upper right', bbox_to_anchor=(1, 0.82), fontsize=9)
