@@ -685,8 +685,90 @@ solid, frequency and time domain both, and a FEM4 example. Units:
   alpha 5/20/40 /s gives zeta about 0.17/0.46/0.8, overdamped from about
   55-60 /s, f_n rising from 3.6 to ~5 Hz near critical). So `DragForFat`
   in `hfjvrun.lpr` sets alpha = 70 /s at `--abfat` 20 % or less, falling
-  log-linearly to 6 /s at 33 % and held beyond. The slim anchor is my
-  choice, not measured.
+  log-linearly to 6.5 /s at 33 % and held beyond (6 /s until 2026-12-07).
+  The slim anchor is my choice, not measured.
+  - **Stiffness and drag refitted to three patients** (2026-12-07). Two more
+    measurements (`Downloads/P0003.json`, `P0004.json`): 113 kg, 1.69 m, M,
+    57, 39 % fat (Al-Sallami): 187 /min, zeta 0.134 (fit r2 0.76); 131 kg,
+    1.70 m, F, 21, 52 %: 177 /min, zeta 0.217 (r2 0.97). Under the old rules
+    (`AbdomenRatio`, 6 /s) the coupled mode (`--eigvm=3.5`) was 250 and
+    253 /min for them, zeta 0.17 and 0.16, while the 103 kg man was right.
+    - **Stiffness** (`AbdomenLoad` in `hfjvrun.lpr`, replacing the bare
+      `AbdomenRatio` power for `EAb`). `--eab` sweeps: the measured f_n needs
+      11.5, 2.35 and 1.1 cmH2O/L at BMI 33.3, 39.6 and 45.3 (the old rule gave
+      10.6, 12.5, 14.6). The least-squares line through ln E against BMI is
+      `ln E = 1.135 - 0.195 (BMI - 39.38)`; `EAb` is the lower of that and the
+      `AbdomenRatio` rule. They cross at BMI 33.1 (10.5 cmH2O/L), so nothing
+      changes below that. Result: f_n 232, 192, 177 /min against 239, 187,
+      177. With no foundation at all the mode is about 169 /min (gravity and
+      wall tension), so the two heavier patients sit close to that floor.
+      **This is what the frequencies ask of the model, not a measured
+      stiffness**: contents ten times softer at BMI 45 than at 33 is odd, the
+      peak sits at the one BMI 33 patient, and above BMI 33 the chest wall at
+      0.25 Hz is now softer than Behazin's x1.14. A heavier wall doesn't do
+      it instead: 63 kg/m2 (the torso's 47 mm of fat) for 41 only moves the
+      131 kg patient from 253 to 242 /min.
+    - **Drag**: 6 -> 6.5 /s. With the new stiffness, matching each zeta needs
+      6.2, 2.8 and 6.5 /s; at 6.5 the model gives 0.189, 0.215, 0.216 against
+      0.184, 0.134, 0.217. Least squares would be 5.1 /s; 6.5 was kept because
+      the two well-fitted decays agree on it (my choice).
+    - Every obese figure elsewhere in this file (BMI above 33: the 120 kg and
+      150 kg modes, sweeps, tilt, `mesh/freq_h180_w120_f40*.txt`) predates
+      this and was not rerun. `mesh/freq_h169_w113_f39.txt` and
+      `freq_h170_w131_f52.txt` are the new rules.
+  - **Why the obese wall might be soft: posture and remodelling, scoped**
+    (2026-12-07; `wall_posture.py`, `wall_posture_tx.py`, Python with scipy,
+    not part of the app; their headers have the model). The user's
+    hypothesis: upright, the contents hang on the wall, which stretches and
+    grows; supine and relaxed they fall back and cranially, unloading the
+    wall and loading the diaphragm. Each script is a 2-D bag of fluid (9 to
+    16 L) in a rigid back with an exponential membrane wall and a chest
+    spring; the wall's slack length is set so that upright it carries a
+    "homeostatic" tension TH (300 N/m), then the supine state is solved.
+    Every parameter is an assumed round value.
+    - Sagittal (pubis to xiphoid): supine tension 30-40 N/m against 300
+      upright, strain 4 % against 15 %; wall elastance 2-3 cmH2O/L at every
+      size, chest side 23 -> 31. Without remodelling the wall's goes 2 -> 47.
+      At TH 600 the tension only halves and the wall's elastance rises with
+      size (6 -> 16); at TH 200 the solver fails. The slim end is unphysical
+      upright (no muscle tone).
+    - Transverse (umbilicus, wall from flank to flank): supine tension 128 ->
+      162 N/m, the wall's elastance **falls** with size, 8.4 -> 5.8 cmH2O/L,
+      the chest's rises 14.6 -> 19.9; the same direction at TH 150 (3.5 ->
+      2.9) and 600 (26 -> 20). Without remodelling 8 -> 223.
+    - So: remodelling is what keeps the obese wall from being very stiff, and
+      the transverse section gives the user's direction (wall softer,
+      diaphragm stiffer) but a fall of about 30 %, not the tenfold of
+      `AbdomenLoad`. Not fed into hfjvrun. `mesh/wall_posture.png`, `_tx.png`.
+  - **Separate wall and diaphragm foundation** (2026-12-07; `hfjvrun
+    --wallx=<factor> --diax=<factor>`, 1 each, scaling `VEStiff` under the
+    anterior wall and under the diaphragm; the report prints each one's
+    share of the contents' elastance; defaults reproduce the figures
+    exactly). Tried on the 113 and 131 kg patients (measured 187 and
+    177 /min) from the old `AbdomenRatio` stiffness (`--eab=12.52`, `14.62`),
+    coupled f_n by `--eigvm=3.5`, wallx/diax: 1/1 250 and 253 /min; 0.7/1.35
+    (the posture scoping's pattern) 248 and 249; 0.4/1.35 233 and 232;
+    0.15/1.35 218 and 214; 0.05/1.35 211 and 206 (the mode by then 84-88 %
+    on the wall, 10-13 mL/mm, zeta 0.14-0.15); 0.05/2 over 295. **A soft
+    wall with a stiff diaphragm cannot reach the measured frequencies**: the
+    floor is about 205-210 /min, and only softening both sides does
+    (`AbdomenLoad`, 169 /min with no foundation).
+  - **Membrane tension options** (2026-12-07; `hfjvrun --twall=<N/m>
+    --tdia=<N/m>`, 100 and 50, the values that were fixed). Same two
+    patients, old `AbdomenRatio` stiffness, coupled f_n (`--eigvm=3
+    --krylov=200`: with a slack wall 80 vectors no longer converge, the wall
+    waves crowd the shift). Wall tension 100 / 30 / 5 N/m: 250 / 229 / 213
+    and 253 / 232 / 216 /min, zeta 0.18-0.20, the mode moving onto the wall
+    (49 -> 82 %); diaphragm 5 N/m as well: 210 and 213. So tension alone
+    also stops near 210 /min. **With a soft foundation under the wall too**
+    (`--wallx=0.15 --diax=1.35 --twall=30`) the picture changes: the volume
+    mode goes up (4.7 Hz, 17-19 mL/mm) and wall waves appear below it, 98 %
+    and 94 % on the wall: 159 /min (zeta 0.18, 4.5 mL/mm) and 233 /min
+    (zeta 0.12, 9 mL/mm) for the 113 kg patient, 155 (0.17) and 223 (0.10)
+    for the 131 kg. The measured 187 and 177 /min lie between them. Whether
+    a tap on the wall rings the volume mode (what every fit here has
+    assumed) or such a wall wave is open; at `--twall=5` with the soft wall
+    the low modes did not converge.
   - **The obese anchor is one patient** (2026-12-01; it was 15 /s at 40 %).
     The user measured a 103 kg, 1.76 m man with 33 % body fat: abdominal
     resonance 239 /min (3.98 Hz), zeta 0.184. The model's body fat for

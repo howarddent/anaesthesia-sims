@@ -64,7 +64,11 @@ program hfjvrun;
            --eab=<cmH2O/L> (8, the lumped E_di), the abdominal contents'
            viscoelastic elastance at 0.25 Hz, as a constant-phase
            foundation under both walls (0 leaves it out), --veeta=<eta>
-           (0.15) its hysteresivity,
+           (0.15) its hysteresivity, --wallx=<factor> and --diax=<factor>
+           (1 each) scaling that foundation under the anterior wall and
+           under the diaphragm separately,
+           --twall=<N/m> (100) and --tdia=<N/m> (50), the resting tension
+           of the anterior wall's and the diaphragm's membranes,
            --gas=<mL> (150), bowel gas, compressed adiabatically,
            --abfat=<%> (20), fat as a percentage of the anterior wall
            (20 mm of muscle plus fat) and of the contents (density, and
@@ -76,8 +80,8 @@ program hfjvrun;
            --alpha=<1/s>, the abdominal drag; by default it follows
            --abfat (DragForFat: 70 /s at 20 % fat or less, overdamping the
            abdominal mode as measured in slim patients, falling
-           log-linearly to 6 /s at 33 %, zeta ~0.18 as measured in an
-           obese man, and held there above), --steps (also time-step the
+           log-linearly to 6.5 /s at 33 %, zeta ~0.18, the fit to three
+           obese patients, and held there above), --steps (also time-step the
            chosen rate as a check), --harm=<n> (30, harmonics per cycle;
            VT within ~1 % of 60).
            --vco2=<mL/min> (200), CO2 production, for the PaCO2 column,
@@ -147,7 +151,7 @@ end;
 
 var
   Lumped, UseBox : Boolean;
-  Alpha, CWall, CDia, EAb, VEEta, GasML, AbFat, BMI, Tilt, TiltDV : Double;
+  Alpha, CWall, CDia, EAb, VEEta, GasML, AbFat, BMI, Tilt, TiltDV, WallX, DiaX, TWall, TDia : Double;
   // the abdomen as built, for the report
   WallFat, WallMass, ContentsRho, KFound, AreaWall, AreaDia : Double;
   NHarm : Integer;
@@ -174,7 +178,16 @@ const
   // the exact modes give zeta 0.185 (f_n 3.90 Hz, f_d 230 /min) at 6.3 /s;
   // it was 15 /s at 40 % fat, which gave this man zeta 0.52.
   DragLean = 70;  FatLean = 0.20;   // 1/s, at and below this fat fraction
-  DragObese = 6;  FatObese = 0.33;  // 1/s, zeta ~0.18; at and above
+  // Checked 2026-12-07 against three patients, the coupled abdominal mode's
+  // zeta against the measured one (--eigvm=3.5 at --alpha 3.5 and 6.5, with
+  // AbdomenLoad's stiffness; zeta is linear in the drag, 0.018-0.023 per /s):
+  //   103 kg, 1.76 m, M, 33 % fat: zeta 0.184 -> 6.2 /s
+  //   113 kg, 1.69 m, M, 39 % fat: zeta 0.134 -> 2.8 /s (a poor fit, r2 0.76)
+  //   131 kg, 1.70 m, F, 52 % fat: zeta 0.217 -> 6.5 /s
+  // At 6.5 /s the model gives 0.189, 0.215 and 0.216. Least squares over the
+  // three would be 5.1 /s (0.162, 0.183, 0.182); 6.5 is kept because the two
+  // well-fitted decays agree on it.
+  DragObese = 6.5;  FatObese = 0.33;  // 1/s, zeta ~0.18; at and above
 
   // The chest at a high BMI, as obese over normal-weight ratios in
   // anaesthetised, paralysed supine adults. They apply in full at
@@ -204,6 +217,31 @@ function BMIPower(Ratio, BMI : Double) : Double;
 begin
   if BMI <= RefBMI + 1e-6 then Result := 1
   else Result := Power(Ratio, (BMI - RefBMI) / (ObeseBMI - RefBMI));
+end;
+
+function AbdomenLoad(ERef, BMI : Double) : Double;
+// The abdominal contents' elastance at 0.25 Hz, cmH2O/L (before the fat's
+// softening), from the 70 kg man's ERef. Up to about BMI 33 it rises with
+// BMI by AbdomenRatio (Behazin's chest wall). Above that it follows three
+// patients' measured abdominal resonance (2026-12-07): the elastance that
+// puts the coupled abdominal mode's f_n (--eigvm=3.5, drag 6.5 /s) on the
+// measured frequency is
+//   103 kg, 1.76 m, BMI 33.3, 239 /min: 11.5 cmH2O/L (AbdomenRatio's 10.6)
+//   113 kg, 1.69 m, BMI 39.6, 187 /min:  2.35        (12.5)
+//   131 kg, 1.70 m, BMI 45.3, 177 /min:  1.1         (14.6)
+// and the least-squares line through ln E against BMI is
+// ln E = SoftLnE - SoftSlope (BMI - SoftBMI): 10.3, 3.0 and 0.98 cmH2O/L,
+// f_n 232, 192 and 176 /min. The two rules cross at BMI 33.1 (10.5 cmH2O/L)
+// and the lower one is taken. So above BMI 33 the foundation fades and the
+// mode falls towards gravity's and the wall tension's own (about 169 /min).
+// That the contents of the very obese are this soft is what three patients'
+// frequencies ask of this model, not a measured stiffness, and it leaves the
+// chest wall at 0.25 Hz softer than Behazin's above BMI 33.
+const
+  SoftLnE = 1.135; SoftSlope = 0.195; SoftBMI = 39.38;
+begin
+  Result := Min(ERef * BMIPower(AbdomenRatio, BMI),
+    Exp(SoftLnE - SoftSlope * (BMI - SoftBMI)));
 end;
 
 function WallMassOf(Fat : Double) : Double;
@@ -243,12 +281,12 @@ begin
   SetLength(F.Surfaces, 3);
   with F.Surfaces[SurfWall] do
   begin
-    Moving := True; Tension := 100; Damping := CWall; Clamp := True;
+    Moving := True; Tension := TWall; Damping := CWall; Clamp := True;
     Mass := WallMass;
   end;
   with F.Surfaces[SurfDiaphragm] do
   begin
-    Moving := True; Mass := 4; Tension := 50; Damping := CDia; Clamp := True;
+    Moving := True; Mass := 4; Tension := TDia; Damping := CDia; Clamp := True;
   end;
   if UseBox then
   begin
@@ -269,8 +307,11 @@ begin
   AreaDia := F.SurfaceArea(SurfDiaphragm);
   KFound := EAb * EUnit / (1 / AreaDia + 1 / AreaWall)
     * ((1 - AbFat) + FatSoftness * AbFat) / ((1 - FatRef) + FatSoftness * FatRef);
-  F.Surfaces[SurfWall].VEStiff := KFound;
-  F.Surfaces[SurfDiaphragm].VEStiff := KFound;
+  // --wallx and --diax scale it under each surface: the two are in series
+  // through the incompressible contents, so the contents' elastance becomes
+  // KFound (WallX / AreaWall + DiaX / AreaDia)
+  F.Surfaces[SurfWall].VEStiff := WallX * KFound;
+  F.Surfaces[SurfDiaphragm].VEStiff := DiaX * KFound;
   F.AddToSystem(Sys);
   Th.AddToSystem(Sys, F, SurfDiaphragm);
 end;
@@ -1405,6 +1446,10 @@ begin
   CDia := Opt('cdia', 0);
   EAb := Opt('eab', DefaultThoraxParams.Edi);
   VEEta := Opt('veeta', 0.15);
+  WallX := Opt('wallx', 1);
+  DiaX := Opt('diax', 1);
+  TWall := Opt('twall', 100);
+  TDia := Opt('tdia', 50);
   GasML := Opt('gas', 150);
   AbFat := Opt('abfat', 20) / 100;
   Assert((AbFat >= 0) and (AbFat < 1), '--abfat must be 0 .. 99 %');
@@ -1438,7 +1483,7 @@ begin
     P0.Erc := Opt('erc', P0.Erc * BMIPower(ChestWallRatio, BMI));
     // fat over the ribs adds mass but not area: the same ratio as the abdominal wall's
     P0.Irc := Opt('irc', P0.Irc * WallMassOf(AbFat) / WallMassOf(FatRef));
-    EAb := Opt('eab', DefaultThoraxParams.Edi * BMIPower(AbdomenRatio, BMI));
+    EAb := Opt('eab', AbdomenLoad(DefaultThoraxParams.Edi, BMI));
     WriteLn(Format('Chest at BMI %.1f: lung E %.1f cmH2O/L, FRC %.2f L, Raw %.2f cmH2O/(L/s), rib cage E %.1f cmH2O/L, I %.4f cmH2O s2/L',
       [BMI, P0.EL, P0.VFRC, P0.Raw, P0.Erc, P0.Irc]));
   end;
@@ -1499,6 +1544,13 @@ begin
          1e4 * AreaWall, 1e4 * AreaDia, F.VENodes, Length(F.VEBank.R)]))
     else
       WriteLn('Viscoelastic contents: none');
+    if (KFound > 0) and ((WallX <> 1) or (DiaX <> 1)) then
+      WriteLn(Format('  foundation x %.2f under the wall (%.0f Pa/m, %.1f cmH2O/L of the contents'' elastance), '
+        + 'x %.2f under the diaphragm (%.0f Pa/m, %.1f cmH2O/L): %.1f cmH2O/L together',
+        [WallX, WallX * KFound, WallX * KFound / AreaWall / EUnit, DiaX, DiaX * KFound,
+         DiaX * KFound / AreaDia / EUnit, KFound * (WallX / AreaWall + DiaX / AreaDia) / EUnit]));
+    if (TWall <> 100) or (TDia <> 50) then
+      WriteLn(Format('Membrane tension: wall %.0f N/m (default 100), diaphragm %.0f N/m (default 50)', [TWall, TDia]));
     WriteLn(Format('Bowel gas: %.0f mL, compliance %.2e L/cmH2O; extra wall damping %.0f / %.0f Pa s/m',
       [GasML, F.GasCompliance * cmH2O / Litre, CWall, CDia]));
   end;
