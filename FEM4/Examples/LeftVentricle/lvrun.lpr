@@ -122,6 +122,7 @@ begin
     parts := mesh.Split([',']);
     G.NR := StrToInt(parts[0]); G.NL := StrToInt(parts[1]); G.NC := StrToInt(parts[2]);
   end;
+  G.Order := Round(Opt('order', G.Order));
   Mat := DefaultMaterial;
   Mat.C := Opt('c', Mat.C);
   Mat.T0 := Opt('t0', Mat.T0);
@@ -190,11 +191,11 @@ begin
     Writeln(Format('Passive: %.2f mmHg at %.1f mL; wall %.2f mm, long axis %.2f mm',
       [H.Model.Pcav / mmHg, H.Model.CavityVolume / 1000, H.Model.WallThickness(H.JMid), H.Model.LongAxis]));
     Writeln('Ring by ring (apex to base): z mm, endocardial radius mm, rotation endo, epi deg');
-    for i := 1 to G.NL do
+    for i := 1 to H.Model.Geom.NL do
       Writeln(Format('  %2d  %7.2f  %6.2f  %7.2f  %7.2f', [i,
         H.Model.X[3 * H.Model.NodeId(0, i, 0) + 2] + H.Model.U[3 * H.Model.NodeId(0, i, 0) + 2],
         H.Model.EndoRadius(i), H.Model.RingRotation(0, i) * 180 / Pi,
-        H.Model.RingRotation(G.NR, i) * 180 / Pi]));
+        H.Model.RingRotation(H.Model.Geom.NR, i) * 180 / Pi]));
     Halt;
   end;
   dt := Opt('dt', 0.002);
@@ -272,11 +273,11 @@ begin
   if Flag('rings') then
   begin
     Writeln('Final state, ring by ring (apex to base): z mm, endocardial radius mm, rotation endo, epi deg');
-    for i := 1 to G.NL do
+    for i := 1 to H.Model.Geom.NL do
       Writeln(Format('  %2d  %7.2f  %6.2f  %7.2f  %7.2f', [i,
         H.Model.X[3 * H.Model.NodeId(0, i, 0) + 2] + H.Model.U[3 * H.Model.NodeId(0, i, 0) + 2],
         H.Model.EndoRadius(i), H.Model.RingRotation(0, i) * 180 / Pi,
-        H.Model.RingRotation(G.NR, i) * 180 / Pi]));
+        H.Model.RingRotation(H.Model.Geom.NR, i) * 180 / Pi]));
   end;
   csv := OptS('csv', '');
   if csv <> '' then

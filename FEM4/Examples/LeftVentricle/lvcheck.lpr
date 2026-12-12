@@ -38,6 +38,8 @@ uses
 
 var
   Fails: Integer = 0;
+  GOrder: Integer = 1;   { --order=<P>: the elements' order }
+  ip: Integer;
 
 procedure Report(const Name: string; Got, Want, Tol: Double);
 var
@@ -64,7 +66,7 @@ begin
   M := TLVModel.CreateBlock(2, 2, 2, 10, 8, 6, [0.6, 0.64, 0.48], Mat);
   SetLength(Uv, 3 * M.NN);
   RandSeed := 12345;
-  for i := 0 to High(Uv) do Uv[i] := 0.6 * (Random - 0.5);
+  for i := 0 to High(Uv) do Uv[i] := 0.6 / Sqr(GOrder) * (Random - 0.5);
   M.SetTrial(Uv, 0);
   M.AssembleTrial(0, 0, False);
   worst := 0; big := 0;
@@ -95,12 +97,14 @@ const
   h = 1e-6;
 begin
   Writeln('2. Tangent against residual (small ventricle, loaded, mid-twitch)');
-  G := AdultGeometry(68, 118, 75);
+  G := AdultGeometry(68, 118, 75); G.Order := GOrder;
   G.NR := 2; G.NL := 4; G.NC := 6;
+  if GOrder > 1 then begin G.NR := 1; G.NL := 2; G.NC := 3; end;
   M := TLVModel.Create(G, DefaultMaterial);
+  M.Threads := 8; M.CheckStride := 7 * GOrder * GOrder;
   SetLength(Uv, 3 * M.NN);
   RandSeed := 4321;
-  for i := 0 to High(Uv) do Uv[i] := 0.8 * (Random - 0.5);
+  for i := 0 to High(Uv) do Uv[i] := 0.8 / Sqr(GOrder) * (Random - 0.5);
   M.SetTrial(Uv, 1.5);
   M.CheckTangent(0.12, 0.002, True, err, big);
   Report('passive+active: largest K error / largest K', err / big, 0, 1e-6);
@@ -121,7 +125,7 @@ begin
       worst := Max(worst, Abs((r0 - r1) - (vp - vm) / (2 * h)));
       big := Max(big, Abs(r0 - r1));
     end;
-    Inc(n, 5);
+    Inc(n, 5 * GOrder * GOrder);
   end;
   Report('pressure force against dV/du', worst / big, 0, 1e-6);
   M.Free;
@@ -135,11 +139,12 @@ var
   exact: Double;
 begin
   Writeln('3. Cavity volume of the unloaded mesh');
-  G := AdultGeometry(68, 118, 75);
+  G := AdultGeometry(68, 118, 75); G.Order := GOrder;
   exact := TruncVolume(G.AEn, G.CEn, G.ZB);
   for k := 1 to 2 do
   begin
     G.NR := 2; G.NL := 10 * k; G.NC := 16 * k;
+    if GOrder > 2 then begin G.NR := 1; G.NL := 5 * k; G.NC := 8 * k; end;
     M := TLVModel.Create(G, DefaultMaterial);
     Report(Format('%d x %d faces, mL', [G.NL, G.NC]), M.CavityVolume / 1000, exact / 1000, 1e-9);
     if k = 2 then
@@ -166,21 +171,14 @@ begin
   for step := 1 to 6 do
   begin
     F := 30.0 * step; { mN }
-    for k := 0 to nz do
-      for j := 0 to ny do
-      begin
-        n := (k * (ny + 1) + j) * (nx + 1) + nx;
-        if (j = 0) or (j = ny) then wy := 0.5 / ny else wy := 1.0 / ny;
-        if (k = 0) or (k = nz) then wz := 0.5 / nz else wz := 1.0 / nz;
-        M.FExt[3 * n] := F * wy * wz;
-      end;
+    M.BlockFaceLoad(F);
     if not M.Solve(0, 0, False, cmPressure, 0, nil) then
     begin
       Writeln('  load step did not converge  FAIL'); Inc(Fails); Break;
     end;
     M.Accept;
     if (step mod 3) <> 0 then Continue;
-    lam := 1 + M.U[3 * nx] / Lx;
+    lam := 1 + M.U[3 * M.BlockCornerNode] / Lx;
     Eff := 0.5 * (lam * lam - 1); Et := 0.5 * (1 / lam - 1);
     Qe := Mat.bf * Eff * Eff + 2 * Mat.bt * Et * Et;
     Sff := Mat.C * Exp(Qe) * Mat.bf * Eff;
@@ -280,14 +278,16 @@ var
 begin
   Writeln('6. Thick-walled sphere inflation (isotropic exponential)');
   G.AEn := 20; G.CEn := 20; G.AEp := 30; G.CEp := 30; G.ZB := 0;
-  G.AlphaEndo := 0; G.AlphaEpi := 0;
+  G.AlphaEndo := 0; G.AlphaEpi := 0; G.Order := GOrder;
   Mat := DefaultMaterial;
   Mat.C := 2.0; Mat.bf := 3.0; Mat.bt := 3.0; Mat.bfs := 3.0; Mat.Kappa := 2e4;
   for mesh := 1 to 2 do
   begin
-  G.NR := 3 * mesh; G.NL := 8 * mesh; G.NC := 16 * mesh;
+  if GOrder = 1 then begin G.NR := 3 * mesh; G.NL := 8 * mesh; G.NC := 16 * mesh; end
+  else begin G.NR := mesh; G.NL := 2 * mesh; G.NC := 4 * mesh; end;
   Writeln(Format('  mesh %d x %d x %d', [G.NR, G.NL, G.NC]));
   M := TLVModel.Create(G, Mat);
+  M.Threads := 8;
   for step := 1 to 8 do
   begin
     p := 0.5 * step;
@@ -349,6 +349,10 @@ begin
   InitializeCBLAS;
   SetMKLThreads(1);
   FormatSettings.DecimalSeparator := '.';
+  for ip := 1 to ParamCount do
+    if Copy(ParamStr(ip), 1, 8) = '--order=' then GOrder := StrToInt(Copy(ParamStr(ip), 9, 9));
+  LVBlockOrder := GOrder;
+  if GOrder > 1 then Writeln('Elements of order ', GOrder);
   EnergyCheck;
   TangentCheck;
   VolumeCheck;

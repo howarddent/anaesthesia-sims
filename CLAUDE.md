@@ -1145,6 +1145,69 @@ circulation. Each unit's header has the equations.
     under passive filling. Twist is measured a quarter of the way up.
   - EDV less ESV is 2 mL more than the forward stroke volume: the valves'
     closing backflow.
+- **Spectral elements, and a new default** (2026-12-12; `Geom.Order`,
+  `lvrun --order=<1..4>`, `lvcheck --order=<P>`). The user asked to try
+  them, then made order 2 on 2 x 5 x 8 elements the default.
+  - **Element**: a hexahedron with (P+1)^3 Gauss-Lobatto nodes placed on
+    the ellipsoids, (P+1)^3 Gauss points. The dilatation is projected
+    onto the discontinuous polynomials of degree P-1 in each element
+    (Q_P / P_(P-1)); at P = 1 that is the old mean-dilatation element,
+    and order 1 reproduces the old beat digit for digit. Endocardial
+    faces are of order P. For P > 1 the element stiffness is nine
+    `cblas_dgemm` products over all Gauss points (the plain loops took
+    0.2 s an element at order 4), with OpenBLAS set to one thread.
+  - **After `Create`, `Geom.NR/NL/NC` count the node grid's intervals**
+    (elements x P); `NodeId`, the ring measures, the anim file and
+    LVView use that grid, so LVView needed no change. `ElemStretch`/
+    `ElemActive` are per cell of that grid (`NCell`).
+  - **Checks**: all pass at orders 1-4. Sphere, pressure error at the
+    larger inflation: order 1, 3 x 8 x 16: 2.1 %; 6 x 16 x 32: 0.55 %;
+    order 2, 1 x 2 x 4: 0.76 %, 2 x 4 x 8: 0.05 %; order 3, 2 x 4 x 8:
+    0.002 %; order 4: 0.0005 %.
+  - **The old default (order 1, 3 x 10 x 16) was not converged**: too
+    stiff. Fifth beat, old constants (C 0.616, T0 145), 13 runs sharing
+    the machine, 4 threads each; EDV / ESV / SV mL, EF, root, twist,
+    s a beat:
+    - order 1, 3 x 10 x 16 (644 nodes): 125.5 / 51.3 / 71.9, 59.1 %,
+      117.6/77.9, 15.1 deg, 31 s;
+    - order 1, 4 x 16 x 24 (1,925): 127.6 / 54.3 / 70.9, 57.5 %, 12.8, 118 s;
+    - order 1, 6 x 20 x 32 (4,487): 128.7 / 55.8 / 70.5, 56.6 %, 11.7, 402 s;
+    - order 2, 1 x 5 x 8 (483): 127.3 / 55.4 / 69.5, 56.5 %, 11.2, 23 s;
+    - **order 2, 2 x 5 x 8 (805): 129.9 / 57.7 / 69.8, 55.6 %,
+      114.7/75.6, 11.1, 50 s**;
+    - order 2, 3 x 10 x 16 (4,487): 130.1 / 58.0 / 69.7, 55.4 %,
+      114.6/75.5, 10.3, 474 s;
+    - order 3, 1 x 3 x 6 (652): 129.2 / 57.0 / 69.9, 10.7, 74 s;
+      2 x 5 x 8 (2,527): 130.2 / 58.1 / 69.7, 10.3, 441 s;
+    - order 4, 1 x 3 x 4 (965): 129.8 / 57.7 / 69.7, 11.1, 297 s.
+    Converged: about 130 / 58 / 69.7, EF 55.4 %. Orders 3 and 4 gain
+    nothing for their cost. At high order most of the time is
+    `TripletsToSparse` at every Newton iteration (229 of 314 s a beat at
+    order 4); building the matrix structure once would remove it (not
+    done). Twist is read at the ring nearest a quarter height, which
+    differs between meshes.
+  - **Constants refitted for the new default**: C 0.717 kPa
+    (`--fitpassive`; 0.616 gave 7.7 mmHg at 125 mL) and T0 185 kPa
+    (145, 160, 175 gave SV 67.5, 69.3, 70.9), for the same targets,
+    72 mL from 125 mL at 9 mmHg.
+  - **New default results** (70 /min, 8 beats, 44 s a beat, 8 threads):
+    EDV 125.1, ESV 51.0, SV 71.8, EF 59.3 %, CO 5.03; LV 9.0 / 126.0,
+    dP/dt +2270 / -1131; root 120.5 / 77.6, mean 96.0; ejection
+    90-360 ms, peak 548 mL/s; wall 9.7 -> 14.8 mm (53 %), long axis
+    -16.2 %, sarcomere 2.20 -> 1.78 um, twist 12.2 deg. Against the old
+    default: a shorter, faster ejection (was 94-382 ms, 487 mL/s) and a
+    higher peak pressure.
+  - **`out/beat.csv`, `anim_default.txt`, `run_default.txt` are the new
+    default.** Every other LeftVentricle figure in these notes is the
+    old mesh and constants: `lvrun --order=1 --mesh=3,10,16 --c=0.616
+    --t0=145` gives them.
+  - **Aorta on the new beat** (its input is `beat.csv`): root
+    127.6/70.1, brachial 146.4/67.9, radial 140.9/66.2, femoral
+    146.0/67.0 (were 124.2/70.8, 140.0/68.4, 134.5/66.7, 140.7/67.6).
+    The Aorta notes' figures are on the old beat; the sweep, the plots,
+    `lvrun --arteries` and circ_sim were not rerun.
+  - FPC: a method header with `PDouble` in a unit whose implementation
+    uses `cblas` must say `System.PDouble` there.
 - **Left out**: right ventricle, pericardium, papillary muscles, sheet
   structure, residual stress, any real geometry. Relaxation is a little
   slow (mitral opens at 525 ms) and early filling peaks at 620 mL/s.

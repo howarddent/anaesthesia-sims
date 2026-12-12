@@ -78,14 +78,14 @@ begin
   Model := TLVModel.Create(G, M);
   Circ := TLVCirc.Create;
   best := MaxDouble; JMid := 1;
-  for j := 1 to G.NL do
+  for j := 1 to Model.Geom.NL do
   begin
     z := Abs(Model.X[3 * Model.NodeId(0, j, 0) + 2]);
     if z < best then begin best := z; JMid := j; end;
   end;
   { a quarter of the cavity's length above the apex }
   best := MaxDouble; JApex := 1;
-  for j := 1 to G.NL do
+  for j := 1 to Model.Geom.NL do
   begin
     z := Abs(Model.X[3 * Model.NodeId(0, j, 0) + 2] - (-G.CEn + 0.25 * (G.CEn + G.ZB)));
     if z < best then begin best := z; JApex := j; end;
@@ -227,8 +227,8 @@ begin
   FrameSample[f] := SampleIdx;
   SetLength(FrameU[f], 3 * Model.NN);
   for i := 0 to 3 * Model.NN - 1 do FrameU[f][i] := Model.U[i];
-  SetLength(FrameL[f], Model.NE); SetLength(FrameT[f], Model.NE);
-  for i := 0 to Model.NE - 1 do
+  SetLength(FrameL[f], Model.NCell); SetLength(FrameT[f], Model.NCell);
+  for i := 0 to Model.NCell - 1 do
   begin
     FrameL[f][i] := Model.ElemStretch(i);
     FrameT[f][i] := Model.ElemActive(i);
@@ -267,9 +267,9 @@ begin
     Writeln(f, FrameSample[k]);
     for i := 0 to Model.NN - 1 do
       Writeln(f, Format('%.4f %.4f %.4f', [FrameU[k][3 * i], FrameU[k][3 * i + 1], FrameU[k][3 * i + 2]], FS));
-    for i := 0 to Model.NE - 1 do Write(f, Format('%.4f ', [FrameL[k][i]], FS));
+    for i := 0 to Model.NCell - 1 do Write(f, Format('%.4f ', [FrameL[k][i]], FS));
     Writeln(f);
-    for i := 0 to Model.NE - 1 do Write(f, Format('%.2f ', [FrameT[k][i]], FS));
+    for i := 0 to Model.NCell - 1 do Write(f, Format('%.2f ', [FrameT[k][i]], FS));
     Writeln(f);
   end;
   CloseFile(f);
