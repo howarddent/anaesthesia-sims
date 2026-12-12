@@ -1213,7 +1213,20 @@ circulation. Each unit's header has the equations.
     root 113/78, 128/70, 143/64, 156/59 (PP 35 / 57 / 80 / 97); radial
     PP 47 / 75 / 105 / 130; femoral PP 57 / 79 / 102 / 118; transit to
     the femoral 97 / 81 / 66 / 54 ms, to the radial 88 / 83 / 78 / 74.
-    `lvrun --arteries`, circ_sim and AortaView's figures were not rerun.
+    AortaView's saved figures were not redone.
+  - **`lvrun --arteries` on the new default** (8 beats, 44 s each,
+    periodic by beat 5; `out/run_arteries.txt`, `beat_arteries.csv`):
+    EDV 125.4, ESV 52.5, SV 70.6, EF 58.1 %, CO 4.94; LV 9.1 / 127.8,
+    dP/dt +2195 / -1182; root 124.7 / 68.9, mean 95.2; peak 545 mL/s,
+    ejection 86-368 ms; twist 11.9 deg; reflected waves late by at
+    most 1.6 mmHg.
+  - **circ_sim** (`--compute --snapshot=out/circ_default`, 417 s; adult
+    of 40, so aortic elastance x 0.90, iliacs and arm x 1.05): SV 70.6,
+    CO 4.94; root 123/70, elbow 141/68, wrist 136/66, groin 141/67;
+    foot at the wrist and the groin 84 ms after the valve;
+    carotid-femoral 7.3 m/s. **Its T0 box and LVView's now start at
+    185** (they pass `--t0` to lvrun, so the old 145 would have
+    overridden the new default).
   - FPC: a method header with `PDouble` in a unit whose implementation
     uses `cblas` must say `System.PDouble` there.
 - **Left out**: right ventricle, pericardium, papillary muscles, sheet

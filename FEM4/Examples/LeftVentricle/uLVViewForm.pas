@@ -235,7 +235,7 @@ begin
   seT0.MaxValue := 400;
   seT0.Increment := 5;
   seT0.DecimalPlaces := 0;
-  seT0.Value := 145;
+  seT0.Value := 185;
   Place(seT0, pnlRow2, 65);
 
   AddLabel(pnlRow2, 'other lvrun options');

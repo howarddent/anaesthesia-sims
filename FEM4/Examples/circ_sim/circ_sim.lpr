@@ -15,7 +15,7 @@ program circ_sim;
                          a person of 80 with hypertension
     --pvr=<x>            peripheral resistance x: vasoconstriction above 1, dilatation below [1]
     --hr, --lvbeats      the heart rate and the ventricle's beats to run
-    --t0=<kPa>           peak active fibre stress: contractility [145]
+    --t0=<kPa>           peak active fibre stress: contractility [185]
     --tab=<0|1>          open on the ventricle (0) or the aortic pulse (1)
     --snapshot=<prefix>  wait for the computation, save both tabs'
                          pictures as <prefix>_lv_*.png, <prefix>_aorta_*.png

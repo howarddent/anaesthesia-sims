@@ -224,7 +224,7 @@ begin
   AddLabel(pnlRow1, 'beats to run');
   seLVBeats := IntSpin(pnlRow1, 1, 30, 1, 8, 55);
   AddLabel(pnlRow1, 'peak active stress T0, kPa');
-  seT0 := FloatSpin(pnlRow1, 20, 400, 5, 145, 0, 65);
+  seT0 := FloatSpin(pnlRow1, 20, 400, 5, 185, 0, 65);
   AddLabel(pnlRow1, 'other lvrun options');
   edExtra := TEdit.Create(Self);
   edExtra.Hint := 'e.g. --cross=0  --sync  --mesh=4,16,24  --ppv=12  --kvc=24  (see lvrun.lpr)';
