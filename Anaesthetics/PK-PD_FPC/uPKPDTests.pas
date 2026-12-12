@@ -15,11 +15,11 @@ unit uPKPDTests;
 {*******************************************************************************
 
      FPCUnit sanity tests for the ported PK/PD engine (uBodyStats.pas,
-     uModel3Comp.pas, uKapsRentrop.pas). Not exhaustive - covers the known-
+     uModel3Comp.pas, newVMode's integrators). Not exhaustive - covers the known-
      value/cross-check style newVMTests.pas already uses for the underlying
      library (e.g. A*Invert(A)~=I): per-model V1/V2/V3 against the source
      drug table, a bolus initial condition, an eigendecomposition round trip,
-     and Kaps-Rentrop vs RKF45 agreement on the same linear system.
+     and Kaps-Rentrop vs RK45 agreement on the same linear system.
 
      Run via the console test runner in PKPDtest.lpr.
 
@@ -31,7 +31,7 @@ interface
 
 uses
   Classes, SysUtils, fpcunit, testregistry, Math,
-  newVM, newVMComplex, uBodyStats, uModel3Comp, uKapsRentrop, utypes;
+  newVM, newVMComplex, uBodyStats, uModel3Comp, utypes;
 
 type
 
@@ -202,7 +202,7 @@ var
   M : TM3Comp;
   K, R : TVMobj;
 begin
-  // Kaps-Rentrop (stiff, implicit) and RKF45 (non-stiff, explicit) should
+  // Kaps-Rentrop (stiff, implicit) and RK45 (non-stiff, explicit) should
   // land on close to the same final plasma concentration for the same bolus.
   M := TM3Comp.Create(Propofol, Marsh, 70, 1.75, 35, Male);
   try

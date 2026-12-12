@@ -24,7 +24,7 @@ in newVM's `CLAUDE.md`.
 | Path | What |
 |---|---|
 | `Anaesthetics/PK-PD/` | The original Delphi/MtxVec PK/PD simulator, kept for reference |
-| `Anaesthetics/PK-PD_FPC/` | Its newVM/Lazarus port (`PK-PD.lpi`) and FPCUnit tests (`PKPDtest.lpi`); `uBodyStats.pas` is also used by Defibrillation and HFJV |
+| `Anaesthetics/PK-PD_FPC/` | Its newVM/Lazarus port (`PK-PD.lpi`) and FPCUnit tests (`PKPDtest.lpi`); `uBodyStats.pas` is also used by Defibrillation and HFJV. Integration is newVM's `newVMode` since 2026-12-12 (`RK4Step`, `RK45`, `Rosenbrock`); its own `uKapsRentrop.pas` and LMath's `RKF45` are gone |
 | `demos/JetVent/` | Jet-ventilation cannula calculator; `uJetCalcVM.pas` is also used by JetFlow and HFJV |
 | `demos/JetFlow/` | Jet-flow calculator built on JetVent's cannula model |
 | `demos/O2Entrainment/` | Delivered O2 % against entrainment ratio |

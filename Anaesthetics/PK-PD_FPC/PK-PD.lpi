@@ -57,7 +57,7 @@
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="uKapsRentrop.pas"/>
+        <Filename Value="../../newVM/newVMode.pas"/>
         <IsPartOfProject Value="True"/>
       </Unit>
     </Units>

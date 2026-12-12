@@ -19,11 +19,14 @@ unit uModel3Comp;
     remifentanil, and seven other agents under various infusion regimens.
 
     Uses newVM.pas's TVMobj for the linear algebra (eigendecomposition,
-    matrix exponentials via eigenvalues, LU-based linear solves), LMath's
-    RKF45 (urkf.pas) for adaptive-step integration, LMath's Bisect
-    (ubisect.pas) for the effect-site-peak root find, and this project's own
-    uKapsRentrop.pas (a from-scratch port of the original's Kaps-Rentrop
-    stiff-ODE solver) as a third integration option.
+    matrix exponentials via eigenvalues, LU-based linear solves), newVM's
+    newVMode.pas for the integration (RK4Step, the adaptive RK45, and
+    Rosenbrock - the Kaps-Rentrop stiff method - as a third option), and
+    LMath's Bisect (ubisect.pas) for the effect-site-peak root find.
+    Until 2026-12-12 the adaptive method was LMath's RKF45 (urkf.pas) and
+    the stiff one this project's own uKapsRentrop.pas; RK45 is
+    Dormand-Prince where RKF45 was Fehlberg, so results differ within the
+    tolerances.
 
     Uses the Pharmacokinetic data from Stanpump DRUGS.C module
     https://github.com/StevenLShafer/stanpumpR/blob/master/Original%20Stanpump/DRUGS.C
@@ -33,20 +36,11 @@ unit uModel3Comp;
     started 24/07/2022.
 
     Porting note - LMath's callback types are plain (non-method) procedural
-    types (LMath/UGenMath/types.inc: TDiffEqs, TFunc have no "of object"),
-    unlike the original's Dew-DMath-based uModel3Comp.pas, which relied on
-    an externally-installed uTypes.pas declaring method-pointer-compatible
-    versions of the same names. Two different bridges are used below:
-      - RKF45 (urkf.pas) has no context-pointer overload at all, so `f`'s
-        instance state reaches it via a unit-level "currently active
-        instance" pointer (gActiveM3Comp) set immediately before each call -
-        safe here because every RK45_* solve method runs its stepping loop
-        to synchronous completion before returning (no concurrent/reentrant
-        RKF45 calls ever occur in this single-threaded batch-solve app).
-      - Bisect (ubisect.pas) DOES have a context-pointer overload
-        (TParamFunc, taking an extra untyped Params: Pointer alongside X) -
-        exactly the mechanism intended for this, so find_TPeak uses that
-        instead of any global state.
+    types (LMath/UGenMath/types.inc: TFunc has no "of object"). Bisect
+    (ubisect.pas) has a context-pointer overload (TParamFunc, taking an
+    extra untyped Params: Pointer alongside X), so find_TPeak passes the
+    instance through that. newVMode's callbacks are methods and need no
+    bridge.
 
     Porting note - a real bug fixed, not carried forward: the original's
     RK4/RK45/Analytic bolus and constant-target solve methods (and
@@ -59,7 +53,7 @@ unit uModel3Comp;
     short of the requested TotalTime; the time row is also recorded
     *before* each step advances (CurrentT, not the post-advance time),
     mislabelling every column after the first. kaps_init_bolus_solve
-    (Kaps-Rentrop) doesn't share either defect - OdeInt's own boundary
+    (Kaps-Rentrop) doesn't share either defect - the integrator's own boundary
     clamp integrates to the exact requested end time. Caught by
     uPKPDTests.pas's TestKapsRentropVsRK45Agree disagreeing by a full
     interval's worth of decay. Fixed uniformly here: every solve method
@@ -73,8 +67,8 @@ unit uModel3Comp;
 
 interface
 uses
-  urkf, ubisect, Math, utypes, DateUtils, Sysutils, newVM, newVMComplex,
-  uBodyStats, uKapsRentrop;
+  ubisect, Math, utypes, DateUtils, Sysutils, newVM, newVMComplex,
+  newVMode, uBodyStats;
 
 const
   T_Pump = 10; // Pump cycle time = 10 seconds
@@ -107,11 +101,13 @@ Type
     fmodel :Tmodels;
     fModelParams : TModelParams; // used to create differential function
   private
-    function diffY(t: Double; y: TVMobj; N: Integer): TVMobj;
-    procedure f(X : Float; Y, Yp : TVector);
-    procedure kaps_df( x : double; var y,dydx : TVMobj );
-    procedure kaps_jac( var x :double;var y,dfdx : TVMobj; var dfdy :TVMobj;
-                           n : integer );
+    FStepOut : TVMobj;  // kaps_init_bolus_solve's columns, one a step
+    function diffY(t: Double; const y: TVMobj): TVMobj;
+    function bolus_df(t: Double; const y: TVMobj): TVMobj;
+    procedure bolus_jac(t: Double; const y: TVMobj; out dfdt, dfdy: TVMobj);
+    procedure kaps_step(t: Double; const y: TVMobj; var Stop: Boolean);
+    function RK45_advance(const Y0: TVMobj; t0, t1, RelErr, AbsErr: Double;
+      var hNext: Double): TVMobj;
    function read_Ce50:double;
   Public
     FHeight, fWeight, fIBW,fBMI, fAdj_BW : Double;
@@ -148,9 +144,6 @@ Type
     property pCe50 : Double read read_Ce50;
   end;
 
-Type
-  TDiffFn=Function(t:Double;y:TVMobj;N:Integer):TVMobj of object;  // for RK4
-
 const
   DrugNameStrings: Array [TDrugs] of string =('Propofol','Fentanyl','Alfentanil','Remifentanil',
     'Thiopentone','Midazolam','Dexmedetomidine','Ketamine','Etomidate');
@@ -160,9 +153,8 @@ const
 implementation
 
 // --- small local helpers -----------------------------------------------
-// newVM has no GetRow/SetCol (confirmed absent - see plan) and LMath's
-// TVector (urkf.pas/ubisect.pas) is used 1-based-by-convention (index 0
-// left unused by DimVector) - these bridge both gaps, local to this unit.
+// newVM has no GetRow/SetCol (confirmed absent - see plan), so these two
+// are local to this unit.
 
 function VMGetRow(const A: TVMobj; r: Integer): TVMobj;
 begin
@@ -177,50 +169,11 @@ begin
     if v.Cols = 1 then A[i,c] := v[i,0] else A[i,c] := v[0,i];
 end;
 
-function LVectorToTVMobj(const V: TVector; N: Integer): TVMobj;
-var
-  i : Integer;
-begin
-  result := TVMobj.Create(N,1);
-  for i := 0 to N-1 do result[i,0] := V[i+1];
-end;
-
-procedure TVMobjToLVector(const A: TVMobj; var V: TVector; N: Integer);
-var
-  i : Integer;
-begin
-  for i := 0 to N-1 do V[i+1] := A[i,0];
-end;
-
-// --- LMath callback bridges (see unit header comment) -------------------
-
-var
-  gActiveM3Comp : TM3Comp;
-
-procedure GlobalDiffEqs(X: Float; Y, Yp: TVector);
-begin
-  gActiveM3Comp.f(X, Y, Yp);
-end;
+// --- LMath callback bridge (see unit header comment) -------------------
 
 function GlobalYEffParam(t: Float; Params: Pointer): Float;
 begin
   result := TM3Comp(Params).y_eff(t);
-end;
-
-function RK4(StartT,EndT:double; InitVector :TVMobj;DiffFn:TDiffFn; N:Integer):TVMobj;
-//Perform single step of Runge-Kutta fourth order algorithm
-// advancing solution from startT to endT from initial vector
-// using external derivative function. N = number of equations
-var
- h : double;
- k1,k2,k3,k4 :TVMobj;
-begin
-  h := EndT-StartT;
-  k1 := h*diffFn(StartT,InitVector,N);
-  k2 := h*diffFn(StartT+h/2,InitVector+k1/2,N);
-  k3 := h*diffFn(StartT+h/2,InitVector+k2/2,N);
-  k4 := h*diffFn(StartT+h,InitVector+k3,N);
-  result := InitVector+(1/6)*(k1+2*k2+2*k3+k4);
 end;
 
 { TM3Comp }
@@ -314,7 +267,7 @@ end;
 // throughout by V1; the concentration form would carry V2/V1 and V3/V1
 // factors on those two off-diagonal terms, and k21 rather than k12 on
 // row 2.) See the maintenance-rate comment in RK45_const_plasma_solve.
-function TM3Comp.diffY(t:Double;y:TVMobj;N:Integer):TVMobj;
+function TM3Comp.diffY(t: Double; const y: TVMobj): TVMobj;
   var
     v : TVMobj;
   begin
@@ -325,19 +278,28 @@ function TM3Comp.diffY(t:Double;y:TVMobj;N:Integer):TVMobj;
     end;
   end;
 
-procedure TM3Comp.f(X: Float; Y, Yp: TVector);
-// Convert from LMath's TVector to TVMobj and back
+function TM3Comp.RK45_advance(const Y0: TVMobj; t0, t1, RelErr, AbsErr: Double;
+  var hNext: Double): TVMobj;
+// One output interval by newVMode's RK45 (Dormand-Prince). hNext carries
+// the step size from one interval to the next (0 on the first call).
 var
-  VY, VYp : TVMobj;
+  Opt : TODEOptions;
+  St : TODEStats;
+  Status : TODEStatus;
 begin
-  VY := LVectorToTVMobj(Y, 4);
-  VYp := Diffy(X,VY,4);
-  TVMobjToLVector(VYp, Yp, 4);
+  result := CopyObj(Y0);
+  Opt := ODEOptions(RelErr, AbsErr);
+  Opt.FirstStep := hNext;
+  Status := RK45(diffY, result, t0, t1, Opt, St);
+  if Status <> odeOK then
+    raise Exception.Create('RK45 status = '+IntToStr(Ord(Status)));
+  hNext := St.NextStep;
 end;
 
 function TM3Comp.RK4_init_bolus_solve(Bolus,totalTime, Interval : Double):TVMobj;
 var
   NumSteps, step : Integer;
+  tt : Double;
   currentT : Double;
   M,res,t,output : TVMobj;
 begin
@@ -350,7 +312,9 @@ begin
   M := TVMobj.Create(4,1,[Bolus / fmodelParams.V1,0,0,0]); //   set T=0 vector to initial conditions
   VMSetCol(output,M,0);
   while step <=NumSteps do begin
-    res:=RK4(CurrentT,CurrentT+Interval/60,M,diffy,4);
+    res := CopyObj(M);
+    tt := CurrentT;
+    RK4Step(diffY, tt, res, Interval/60);
     VMSetCol(output,res,step);
     currentT:= CurrentT+interval/60;
     t[0,step]:= CurrentT;
@@ -366,8 +330,7 @@ var
   NumSteps, step : Integer;
   currentT,nextT: Double;
   M,res,t,output : TVMobj;
-  flags : Integer;
-  Y, Yp : TVector;
+  hNext : Double;
 
 begin
   NumSteps:= Round(TotalTime * 60 / interval);
@@ -376,19 +339,12 @@ begin
   t[0,0]:=0;
   CurrentT:= 0;
   Step:=1;
-  Flags :=1;  // Initial Mode
+  hNext := 0;
   M := TVMobj.Create(4,1,[Bolus / fmodelParams.V1,0,0,0]); //   set T=0 vector to initial conditions
   VMSetCol(output,M,0);
-  DimVector(Y,4);
-  DimVector(Yp,4);
-  TVMobjToLVector(M, Y, 4);
-  gActiveM3Comp := Self;
   while step <=NumSteps do begin
     nextT:= currentT+interval/60;
-    RKF45(GlobalDiffEqs,4,Y,Yp,currentT,nextT,1.0e-6,1.0e-6,flags);
-    if flags in [2,7] then flags:=2 else
-      raise Exception.Create('RKF45 Flags ='+IntToStr(Flags));
-    res := LVectorToTVMobj(Y, 4);
+    res := RK45_advance(M, currentT, nextT, 1.0e-6, 1.0e-6, hNext);
     VMSetCol(output,res,step);
     currentT:=nextT;
     t[0,step]:= CurrentT;
@@ -446,30 +402,34 @@ end;
 
 function TM3Comp.kaps_init_bolus_solve(Bolus, totalTime,
   Interval: Double): TVMobj;
+// newVMode's Rosenbrock (Kaps-Rentrop) method. The result has one column
+// for each step the integrator took, not one an Interval: rows 0-3 the
+// state and row 4 the time. Interval only sets the first step tried.
 const
   err = 1e-5;
-  hmin=0;
 var
-  M, Output : TVMobj;
-  flags : TerrFlags;
-
+  M : TVMobj;
+  Opt : TODEOptions;
+  St : TODEStats;
 begin
   M := TVMobj.Create(4,1,[Bolus / fmodelParams.V1,0,0,0]); //   set T=0 vector to initial conditions
-  Output := MergeUD(M, TVMobj.Create(1,1,[0]));  // append t=0 as the 5th row
-  flags:=odeInt(M,4,0,TotalTime,err,Interval/60,hmin,kaps_df,kaps_jac,output);
-    case flags of
-      TooManySteps: raise exception.Create('Too Many Steps') ;
-      TooShortStep: raise exception.Create('Cannot achieve error'
-       +FloatToStr(err)+' with stepsize '+floatToStr(hmin) );
-      OK: ;
-    end;
-  result := Output;
+  FStepOut := MergeUD(M, TVMobj.Create(1,1,[0]));  // append t=0 as the 5th row
+  Opt := ODEOptions(err, err * 1e-30);
+  Opt.FirstStep := Interval/60;
+  Opt.OnStep := kaps_step;
+  case Rosenbrock(bolus_df, bolus_jac, M, 0, TotalTime, Opt, St) of
+    odeTooManySteps: raise exception.Create('Too Many Steps');
+    odeStepTooSmall: raise exception.Create('Cannot achieve error '
+       +FloatToStr(err));
+  end;
+  result := FStepOut;
 end;
 
 function TM3Comp.RK4_const_plasma_solve(Plasma_Target,totalTime, StopTime,
           Interval : Double):TVMobj;
 var
   NumSteps, step : Integer;
+  tt : Double;
   currentT,InitBolus : Double;
   M,res,t,output : TVMobj;
 begin
@@ -493,7 +453,9 @@ begin
          Inf_Rate:=0;
       t[1,step]:=Inf_rate*60;
     end;
-    res:=RK4(CurrentT,CurrentT+Interval/60,M,diffy,4);
+    res := CopyObj(M);
+    tt := CurrentT;
+    RK4Step(diffY, tt, res, Interval/60);
     VMSetCol(output,res,step);
     currentT:= CurrentT+interval/60;
     t[0,step]:= CurrentT;
@@ -511,8 +473,7 @@ var
   NumSteps, step : Integer;
   currentT,nextT,Initbolus: Double;
   M,res,t,output : TVMobj;
-  flags : Integer;
-  Y, Yp : TVector;
+  hNext : Double;
 
 begin
   NumSteps:= Round(TotalTime * 60 / interval);
@@ -522,14 +483,10 @@ begin
   t[1,0]:=0;
   CurrentT:= 0;
   Step:=1;
-  Flags :=1;  // Initial Mode
+  hNext := 0;
   InitBolus := (Plasma_target * fmodelParams.V1)+Extra_Bolus;
   M := TVMobj.Create(4,1,[InitBolus / fmodelParams.V1,0,0,0]); //   set T=0 vector to initial conditions
   VMSetCol(output,M,0);
-  DimVector(Y,4);
-  DimVector(Yp,4);
-  TVMobjToLVector(M, Y, 4);
-  gActiveM3Comp := Self;
   while step <=NumSteps do begin
       with fmodelParams do begin
        // Maintenance rate: the mass-balance infusion that holds dA1/dt = 0,
@@ -549,10 +506,7 @@ begin
        t[1,step]:=Inf_rate*60;
     end;
     nextT:= currentT+interval/60;
-    RKF45(GlobalDiffEqs,4,Y,Yp,currentT,nextT,Err,Err,flags);
-    if flags in [2,7] then flags:=2 else
-      raise Exception.Create('RKF45 Flags ='+IntToStr(Flags));
-    res := LVectorToTVMobj(Y, 4);
+    res := RK45_advance(M, currentT, nextT, Err, Err, hNext);
     VMSetCol(output,res,step);
     currentT:=nextT;
     t[0,step]:= CurrentT;
@@ -582,8 +536,7 @@ var
   NumSteps, step : Integer;
   currentT,nextT: Double;
   M,res,t,output : TVMobj;
-  flags : Integer;
-  Y, Yp : TVector;
+  hNext : Double;
 begin
   NumSteps:= Round(TotalTime * 60 / interval);
   output := TVMobj.Create(4,NumSteps+1);
@@ -592,13 +545,9 @@ begin
   t[1,0]:=0;
   CurrentT:= 0;
   Step:=1;
-  Flags :=1;  // Initial Mode
+  hNext := 0;
   M := TVMobj.Create(4,1,[Bolus / fmodelParams.V1,0,0,0]); //   bolus delivered at t=0
   VMSetCol(output,M,0);
-  DimVector(Y,4);
-  DimVector(Yp,4);
-  TVMobjToLVector(M, Y, 4);
-  gActiveM3Comp := Self;
   while step <=NumSteps do begin
     with fmodelParams do begin
       if CurrentT < StopTime then Inf_Rate := InfRate/60
@@ -606,10 +555,7 @@ begin
       t[1,step] := Inf_Rate*60;
     end;
     nextT:= currentT+interval/60;
-    RKF45(GlobalDiffEqs,4,Y,Yp,currentT,nextT,Err,Err,flags);
-    if flags in [2,7] then flags:=2 else
-      raise Exception.Create('RKF45 Flags ='+IntToStr(Flags));
-    res := LVectorToTVMobj(Y, 4);
+    res := RK45_advance(M, currentT, nextT, Err, Err, hNext);
     VMSetCol(output,res,step);
     currentT:=nextT;
     t[0,step]:= CurrentT;
@@ -627,8 +573,7 @@ var
   NumSteps, step : Integer;
   currentT,nextT,Initbolus,Tau: Double;
   M,res,t,output : TVMobj;
-  flags : Integer;
-  Y, Yp : TVector;
+  hNext : Double;
 
 begin
   NumSteps:= Round(TotalTime * 60 / interval);
@@ -637,15 +582,11 @@ begin
   t[0,0]:=0;
   CurrentT:= 0;
   Step:=1;
-  Flags :=1;  // Initial Mode
+  hNext := 0;
   Tau := find_TPeak;
   InitBolus := calc_eff_init_bolus(Effect_target) + Extra_Bolus;
   M := TVMobj.Create(4,1,[InitBolus / fmodelParams.V1,0,0,0]); //   set T=0 vector to initial conditions
   VMSetCol(output,M,0);
-  DimVector(Y,4);
-  DimVector(Yp,4);
-  TVMobjToLVector(M, Y, 4);
-  gActiveM3Comp := Self;
   while step <=NumSteps do begin
       with fmodelParams do begin
        // Same mass-balance maintenance rate as RK45_const_plasma_solve (see
@@ -660,10 +601,7 @@ begin
        t[1,step]:=Inf_rate*60;
     end;
     nextT:= currentT+interval/60;
-    RKF45(GlobalDiffEqs,4,Y,Yp,currentT,nextT,Err,Err,flags);
-    if flags in [2,7] then flags:=2 else
-      raise Exception.Create('RKF45 Flags ='+IntToStr(Flags));
-    res := LVectorToTVMobj(Y, 4);
+    res := RK45_advance(M, currentT, nextT, Err, Err, hNext);
     VMSetCol(output,res,step);
     currentT:=nextT;
     t[0,step]:= CurrentT;
@@ -679,8 +617,7 @@ var
   NumSteps, step : Integer;
   currentT,nextT: Double;
   M,res,t,output : TVMobj;
-  flags : Integer;
-  Y, Yp : TVector;
+  hNext : Double;
   ABolus : Double;
 
 begin
@@ -704,24 +641,17 @@ begin
   t[1,0]:=0;
   CurrentT:= 0;
   Step:=1;
-  Flags :=1;  // Initial Mode
+  hNext := 0;
   ABolus := Bolus*fModelParams.Concentration + ExtraBolus;
   M := TVMobj.Create(4,1,[ABolus / fmodelParams.V1,0,0,0]); //   set T=0 vector to initial conditions
   VMSetCol(output,M,0);
-  DimVector(Y,4);
-  DimVector(Yp,4);
-  TVMobjToLVector(M, Y, 4);
-  gActiveM3Comp := Self;
   while step <=NumSteps do begin
     with fmodelParams do begin
       Inf_Rate:=Rate[0,step-1]/60;
       t[1,step]:= Rate[0,step-1];  //  Infusion rate in mls/hr, active over this interval
     end;
     nextT:= currentT+interval/60;
-    RKF45(GlobalDiffEqs,4,Y,Yp,currentT,nextT,1.0e-5,1.0e-6,flags);
-    if flags in [2,7] then flags:=2 else
-      raise Exception.Create('RKF45 Flags ='+IntToStr(Flags));
-    res := LVectorToTVMobj(Y, 4);
+    res := RK45_advance(M, currentT, nextT, 1.0e-5, 1.0e-6, hNext);
     VMSetCol(output,res,step);
     currentT:=nextT;
     t[0,step]:= CurrentT;
@@ -805,16 +735,21 @@ begin
     BIS:= calc_BIS(Ce,pCe50);
 end;
 
-procedure TM3Comp.kaps_df( x : double; var y,dydx : TVMobj );
+function TM3Comp.bolus_df(t: Double; const y: TVMobj): TVMobj;
+// the system with no infusion, for kaps_init_bolus_solve
 begin
-  dydx:=MatMult(fmodelparams.DiffMatrix,y);
+  result := MatMult(fmodelparams.DiffMatrix,y);
 end;
 
-procedure TM3Comp.kaps_jac( var x :double;var y,dfdx : TVMobj; var dfdy :TVMobj;
-                                      n : integer );
+procedure TM3Comp.bolus_jac(t: Double; const y: TVMobj; out dfdt, dfdy: TVMobj);
 begin
-  dfdx:=TVMobj.Create(4,1,[0,0,0,0]);
+  dfdt := TVMobj.Create(4,1,[0,0,0,0]);
   dfdy := CopyObj(fmodelParams.DiffMatrix);
+end;
+
+procedure TM3Comp.kaps_step(t: Double; const y: TVMobj; var Stop: Boolean);
+begin
+  FStepOut := MergeLR(FStepOut, MergeUD(CopyObj(y), TVMobj.Create(1,1,[t])));
 end;
 
 

@@ -23,7 +23,7 @@ unit uPKPDMain;
      Regimen modes and the TM3Comp method(s) each one drives:
        Bolus (RK4)               -> RK4_init_bolus_solve
        Bolus (RK45 adaptive)     -> RK45_init_bolus_solve
-       Bolus (Kaps-Rentrop)      -> kaps_init_bolus_solve (uKapsRentrop.pas)
+       Bolus (Kaps-Rentrop)      -> kaps_init_bolus_solve (newVMode's Rosenbrock)
        Bolus (Analytic)          -> Analytic_initBolus_solve
        Constant Plasma Target    -> RK45_const_plasma_solve
        Constant Effect Target    -> RK45_const_effect_solve
