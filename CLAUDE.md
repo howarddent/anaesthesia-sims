@@ -1204,8 +1204,16 @@ circulation. Each unit's header has the equations.
   - **Aorta on the new beat** (its input is `beat.csv`): root
     127.6/70.1, brachial 146.4/67.9, radial 140.9/66.2, femoral
     146.0/67.0 (were 124.2/70.8, 140.0/68.4, 134.5/66.7, 140.7/67.6).
-    The Aorta notes' figures are on the old beat; the sweep, the plots,
-    `lvrun --arteries` and circ_sim were not rerun.
+    The Aorta notes' older figures are on the old beat. Rerun the same
+    day on the new one (`Aorta/out/`, not in git: `run_default.txt`,
+    `beat.csv`, `field.txt`, `pulse.png`, `sweep.txt`, `sweep_x*.csv`,
+    `sweep.png`): foot at the wrist 83 ms after the root (9.5 m/s),
+    groin 81 ms (7.9 m/s); carotid-femoral 7.32 m/s; wrist pulse
+    pressure 1.30 times the root's. Aortic elastance x 0.5 / 1 / 2 / 4:
+    root 113/78, 128/70, 143/64, 156/59 (PP 35 / 57 / 80 / 97); radial
+    PP 47 / 75 / 105 / 130; femoral PP 57 / 79 / 102 / 118; transit to
+    the femoral 97 / 81 / 66 / 54 ms, to the radial 88 / 83 / 78 / 74.
+    `lvrun --arteries`, circ_sim and AortaView's figures were not rerun.
   - FPC: a method header with `PDouble` in a unit whose implementation
     uses `cblas` must say `System.PDouble` there.
 - **Left out**: right ventricle, pericardium, papillary muscles, sheet
