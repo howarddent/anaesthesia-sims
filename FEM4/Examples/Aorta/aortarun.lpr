@@ -21,6 +21,12 @@ program aortarun;
     --beats=<n>      cycles to run; the last is reported [25]
     --h=<cm>         element length [0.5]
     --cfl=<x>        fraction of the stable time step [0.6]
+    --first          the time stepping as first written: first order in the
+                     wall, the beds and the vessel ends, and not convergent
+                     in the time step (see uArtery1D). --parts=<mask> picks
+                     which second-order parts are on [15]
+    --order=<P>      element order [1]; above 1, spectral elements, and
+                     --h is then the element (not the node) length
     --csv=<file>     the last beat's pressures and flows at the sites
     --field=<file>   pressure along the paths to the wrist and the groin
     --sweep          a table over aortic elastance 0.5, 1, 2, 4 instead
@@ -78,6 +84,9 @@ begin
   Result.Beats := Round(Opt('beats', Result.Beats));
   Result.HTarget := Opt('h', Result.HTarget);
   Result.CFL := Opt('cfl', Result.CFL);
+  Result.Order := Round(Opt('order', 1));
+  Result.SecondOrder := not Flag('first');
+  Result.SecondMask := Round(Opt('parts', 0));
 end;
 
 procedure ListTree(S: TAortaSim);
@@ -91,8 +100,8 @@ begin
     with S.Tree.Vessels[i] do
     begin
       Writeln(Format('%-25s %6.1f  %5.3f  %5.3f   %6.2f  %6.2f   %6d    %7.4f',
-        [Name, Len, RIn, ROut, C0[0] / 100, C0[NNode - 1] / 100, NNode - 1, Compliance * mmHg]));
-      Inc(ne, NNode - 1);
+        [Name, Len, RIn, ROut, C0[0] / 100, C0[NNode - 1] / 100, NElem, Compliance * mmHg]));
+      Inc(ne, NElem);
     end;
   Writeln(Format('%d elements; compliance of the modelled vessels %.3f mL/mmHg, volume at 80 mmHg %.0f mL',
     [ne, S.Tree.Compliance * mmHg, S.Tree.Volume]));

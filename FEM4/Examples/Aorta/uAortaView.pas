@@ -332,7 +332,7 @@ begin
     glBegin(GL_QUAD_STRIP);
     for i := 0 to Ve.NNode - 1 do
     begin
-      CoursePoint(v, i / (Ve.NNode - 1), P, N);
+      CoursePoint(v, Ve.X[i] / Ve.Len, P, N);
       r0 := Sqrt(Ve.A0[i] / Pi);
       hw := Max(FWidthScale * r0, 2.5 * 2 * FHalf / Max(1, Height))
         * Max(0.2, 1 + FExag * (FSim.FrameR[FFrame][o + i] - 1));

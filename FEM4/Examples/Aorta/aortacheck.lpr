@@ -43,6 +43,12 @@ end;
 var
   Fails: Integer = 0;
 
+var
+  { --order=<P> --h=<cm>: every case on elements of that order and length }
+  GOrder: Integer = 1;
+  GH: Double = 0.5;
+  GSecond: Boolean = True;
+
 procedure Check(const What: string; Value, Expected, Tol: Double);
 var
   ok: Boolean;
@@ -68,7 +74,9 @@ begin
   Writeln('1  Tapering vessel at rest, closed at both ends');
   T := TArterialTree.Create;
   T.AddVessel('taper', 0, 1, 30, 1.4, 0.5, True);
-  T.Build(0.5, 1, 1, 1);
+  T.Order := GOrder;
+  T.SecondOrder := GSecond;
+  T.Build(GH, 1, 1, 1);
   for i := 1 to 5000 do T.Step(1e-4);
   qm := 0; am := 0;
   with T.Vessels[0] do
@@ -94,7 +102,9 @@ begin
   V := T.AddVessel('tube', 0, 1, 100, 1.0, 1.0, False);
   T.AddLeak(1, 'end', 1);
   T.SetInlet(0);
-  T.Build(0.5, 1, 1, 1);
+  T.Order := GOrder;
+  T.SecondOrder := GSecond;
+  T.Build(GH, 1, 1, 1);
   z := Zc(V); c := V.C0[0];
   T.J[1].G := 1 / (RFactor * z);
   T.PV := T.P0;   { so the end resistance carries no flow at rest }
@@ -136,7 +146,9 @@ begin
   V2 := T.AddVessel('daughter 2', 1, 3, 60, 0.45, 0.45, False);
   T.AddLeak(2, 'end', 1); T.AddLeak(3, 'end', 1);
   T.SetInlet(0);
-  T.Build(0.5, 1, 1, 1);
+  T.Order := GOrder;
+  T.SecondOrder := GSecond;
+  T.Build(GH, 1, 1, 1);
   T.J[2].G := 1 / Zc(V1); T.J[3].G := 1 / Zc(V2);
   T.PV := T.P0;
   T.Reset;
@@ -172,7 +184,9 @@ begin
   V := T.AddVessel('tube', 0, 1, 40, 0.3, 0.3, False);
   T.AddLeak(1, 'end', 1);
   T.SetInlet(0);
-  T.Build(0.5, 1, 1, 1);
+  T.Order := GOrder;
+  T.SecondOrder := GSecond;
+  T.Build(GH, 1, 1, 1);
   T.J[1].G := 1 / Zc(V);
   T.PV := T.P0;
   T.Reset;
@@ -214,7 +228,9 @@ begin
   V := T.AddVessel('tube', 0, 1, L, 1.0, 1.0, False);
   T.AddLeak(1, 'end', 1);
   T.SetInlet(0);
-  T.Build(0.5, 1, 1, 1);
+  T.Order := GOrder;
+  T.SecondOrder := GSecond;
+  T.Build(GH, 1, 1, 1);
   c := V.C0[0];
   T.J[1].G := 1 / Zc(V);
   T.PV := T.P0;
@@ -249,8 +265,17 @@ begin
   Sn.Free; T.Free;
 end;
 
+var
+  ip: Integer;
 begin
   FormatSettings.DecimalSeparator := '.';
+  for ip := 1 to ParamCount do
+  begin
+    if Copy(ParamStr(ip), 1, 8) = '--order=' then GOrder := StrToInt(Copy(ParamStr(ip), 9, 9));
+    if ParamStr(ip) = '--first' then GSecond := False;
+    if Copy(ParamStr(ip), 1, 4) = '--h=' then GH := StrToFloat(Copy(ParamStr(ip), 5, 20));
+  end;
+  if GOrder > 1 then Writeln('Spectral elements of order ', GOrder, ', ', GH:0:2, ' cm long');
   RestCase;
   PulseCase(1, '2  Small pulse in a uniform vessel with a matched end');
   PulseCase(3, '3  The same with an end resistance of 3 Zc');

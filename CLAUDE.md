@@ -1238,6 +1238,110 @@ units). The unit headers have the equations and the vessel table.
     of the resistance was already near the characteristic impedance.
   - No separate check of the Windkessel was added; the matched-end and
     reflection checks cover the resistive limit.
+- **Spectral elements as an option** (2026-12-12; `TArterialTree.Order`,
+  `TAortaSim.Order`, `aortarun --order=<P>`, `aortacheck --order=<P>
+  --h=<cm>`; default 1, the linear elements, whose results are
+  unchanged: `aortacheck`'s output is identical). `uArtery1D.pas`'s
+  header has the method. With Order > 1 each element has P + 1
+  Gauss-Lobatto nodes; the same Taylor-Galerkin weak form by
+  Gauss-Lobatto quadrature, so the mass matrix is diagonal; A0' and
+  beta' exact; the wall's diffusion a banded Cholesky. `--h` is then the
+  element length, and a vessel may be one element. Vessels have `X[]`
+  (node positions, used by the paths and AortaView) and `W[]`.
+  - **Stable step**: 0.63-0.7 of (smallest node spacing)/(|u| + c) for
+    orders 2-8, found by trial; `SemStable` = 0.7, times the CFL 0.6.
+    The smallest spacing falls as 1/P^2, so the steps a beat rise with
+    the order: 3,428 (order 2, 2 cm), 8,712 (order 4), 16,829 (6),
+    28,289 (8) against 7,075 for the linear default.
+  - **Checks**: all 16 pass at order 2 with 2 or 1 cm elements, order 4
+    with 2 cm, order 8 with 4 cm. Order 3 at 3 cm and 4 at 4 cm fail
+    three (the test pulse is 6 cm wide).
+  - **With the original time stepping the order gains nothing**: every
+    run, linear or spectral, differs from every other by 0.15-0.5 mmHg
+    rms however fine, because of the wall step's end condition (next
+    item). Order 2 on 2 cm elements gives the default's table to
+    0.1 mmHg in 3.9 s against 8.8 s.
+  - FPC traps: inside `with Vessels[i] do`, `Order` is the vessel's, not
+    the tree's (`Self.Order`); a loop counter `q` hides the field `Q`.
+- **Second-order time stepping, the default since 2026-12-12** (the
+  user's decision; `TArterialTree.SecondOrder`, `SecondMask` bits
+  1/2/4/8 for the four parts; `aortarun --first` and `aortacheck
+  --first` give the scheme as first written, whose check output is
+  identical to before; `--parts=<mask>`). Written below as `--second`,
+  the option's name while it was being tried.
+  - **Every Aorta figure in these notes from before that date is the
+    old scheme's** (`--first`). New defaults (70 /min, SV 71.8 mL,
+    25 beats, 13.9 s), sys/dia: root 124.2/70.8, brachial 140.0/68.4,
+    radial 134.5/66.7, femoral 140.7/67.6, carotid 131.7/69.9; foot at
+    the wrist 84 ms after the root (9.4 m/s over 79 cm), groin 81 ms
+    (7.8 m/s over 63.6 cm); carotid-femoral 7.26 m/s. Aortic elastance
+    x 0.5 / 1 / 2 / 4: root PP 34 / 53 / 73 / 88, radial PP 43 / 68 /
+    94 / 115, femoral transit 98 / 81 / 66 / 55 ms. (The old scheme on
+    the same `beat.csv`: root 123.9/70.9, radial 136.4/66.7, femoral
+    142.2/67.5, wrist 88 ms, groin 86 ms. The older notes' 105 and
+    101 ms were on an earlier tree and beat.)
+  - **Not rerun**: `lvrun --arteries` and circ_sim (both rebuilt, so
+    they now use the new default through `uAortaAfterload`), the plots
+    in `Aorta/out/`, AortaView's figures.
+  `uArtery1D.pas`'s header has it.
+  - **What was wrong**: the wall's diffusion step applied no viscous
+    flux at both ends of every vessel. That leaves a layer at each end
+    whose thickness goes as sqrt(diffusivity x dt), so with the viscous
+    wall the answers never converged in dt: halving the step changed
+    the ten sites' pressures by 0.12, 0.14, 0.15 mmHg rms in turn
+    (order 2, 2 cm; with an elastic wall 0.04, 0.02, 0.01). A single
+    tube shows it as an error going as sqrt(dt).
+  - **The parts**: (8) the wall step leaves the end nodes' flow alone
+    (`TVessel.PinEnds`, a 1e9 penalty on those rows): the junction sets
+    them. (1) Strang splitting, each half by SDIRK2 = two backward
+    Euler solves (`Relax2`). (2) The Windkessel's pressure predicted to
+    mid-step, then the midpoint rule. (4) The outgoing characteristic
+    taken (u +- c) dt/2 inside the vessel (`OutgoingW`).
+  - **Convergence in dt** (same case): part 8 alone 0.083, 0.047,
+    0.023; all four 0.070, 0.025, 0.010 (max 0.23, 0.08, 0.03).
+    **Parts 1, 2, 4 without 8 are worse than the original** (wall alone
+    0.60 against 0.27 for a fourfold step change).
+  - **It moves the answer**: against the reference below, the original
+    scheme is 0.65 mmHg rms and 4.5 at most away, at any element size.
+    Root 123.9/70.9 -> 124.2/70.8, radial 136.4/66.7 -> 134.7/66.8,
+    femoral 142.2/67.5 -> 140.4/67.6. The end condition is a change to
+    the wall model as well as to the numerics.
+  - **Reference**: order 6, 1.5 cm, `--cfl=0.3`; order 4, 1 cm,
+    `--cfl=0.3` agrees to 0.012 rms (0.10 max), linear 0.0625 cm to
+    0.040.
+  - **Accuracy against time** (`--second`, 25 beats, rms / max mmHg
+    from the reference; times from 24 runs at once, so about 1.3 times
+    an idle machine's):
+
+    | Elements | s | rms | max |
+    |---|---|---|---|
+    | linear 1 cm | 8.9 | 0.17 | 1.5 |
+    | linear 0.5 cm | 14.2 | 0.12 | 0.61 |
+    | linear 0.25 cm | 36 | 0.11 | 0.44 |
+    | linear 0.125 cm | 134 | 0.072 | 0.28 |
+    | linear 0.0625 cm | 501 | 0.040 | 0.17 |
+    | order 2, 2 cm | 8.8 | 0.21 | 1.8 |
+    | order 2, 1 cm | 20 | 0.17 | 0.73 |
+    | order 4, 4 cm | 29 | 0.099 | 0.93 |
+    | order 4, 2 cm | 53 | 0.078 | 0.26 |
+    | order 6, 6 cm | 76 | 0.040 | 0.32 |
+    | order 6, 3 cm | 139 | 0.026 | 0.19 |
+    | order 8, 8 cm | 183 | 0.037 | 0.23 |
+    | order 8, 4 cm | 313 | 0.014 | 0.11 |
+
+    So linear elements are cheapest down to about 0.1 mmHg rms; below
+    that the spectral ones win: 0.04 in 76 s (order 6) against 501 s,
+    and 0.014 is out of the linear elements' reach. Linear elements
+    still converge only as about h^0.5 in rms.
+  - At a fixed step a finer mesh can be worse (order 6: 3 cm 0.026,
+    1.5 cm 0.095 at the same 16,832 steps; 1.5 cm at half the step is
+    the reference): the Taylor-Galerkin error depends on the local CFL
+    number.
+  - Idle-machine times: default 8.8 s; `--second` 14.0 s; `--second
+    --order=4 --h=2` 53 s; `--second --order=6 --h=6` 80 s.
+  - All 16 checks pass with `--second` at order 1 (0.5 cm), 2 (2 cm), 4
+    (2 cm), 8 (4 cm). Check 7's decay is 0.63839 against 0.6382 (0.63877
+    without).
 - **Viscoelastic wall, the default** (same day, at the user's request;
   `--walltau=0` or the viewer's "wall viscosity" 0 gives the elastic
   wall and the figures above). Kelvin-Voigt, after Alastruey 2011:

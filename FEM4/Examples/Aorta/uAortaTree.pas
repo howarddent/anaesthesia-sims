@@ -129,6 +129,9 @@ type
     LV: TLVInput;
     AorticStiff, OtherStiff: Double;
     HTarget, CFL: Double;
+    Order: Integer;        { element order: 1 linear, above 1 spectral elements }
+    SecondOrder: Boolean;  { TArterialTree.SecondOrder }
+    SecondMask: Integer;   { 0 = all parts }
     RTotal: Double;             { mmHg s/mL }
     CPeriph: Double;            { mL/mmHg in the lumped beds; 0 = pure resistances }
     WallTau: Double;            { wall retardation time phi/E, ms; 0 = elastic wall }
@@ -237,7 +240,7 @@ begin
   inherited Create;
   LV := TLVInput.Create;
   AorticStiff := 1; OtherStiff := 1;
-  HTarget := 0.5; CFL := 0.6;
+  HTarget := 0.5; CFL := 0.6; Order := 1; SecondOrder := True;
   CPeriph := 0.8;
   WallTau := 5;       { assumed: see uArtery1D }
   Size := 1; MeanP := 0; RFactor := 1;
@@ -287,7 +290,7 @@ var
         SetLength(Paths[Index].Nodes, m + 1);
         Paths[Index].Nodes[m].V := V;
         Paths[Index].Nodes[m].Node := k;
-        Paths[Index].Nodes[m].Dist := d + k * V.Dx;
+        Paths[Index].Nodes[m].Dist := d + V.X[k];
       end;
       d := d + V.Len;
     end;
@@ -340,6 +343,9 @@ begin
   RUsed := RTotal;
   if MeanP > 0 then RUsed := MeanP / (LV.StrokeVolume / LV.Period);
   RUsed := RUsed * RFactor;
+  T.Order := Order;
+  T.SecondOrder := SecondOrder;
+  if SecondMask > 0 then T.SecondMask := SecondMask;
   T.Build(HTarget, AorticStiff, OtherStiff, RUsed * mmHg, CPeriph / mmHg);
   T.Inflow := LV.Flow;
 

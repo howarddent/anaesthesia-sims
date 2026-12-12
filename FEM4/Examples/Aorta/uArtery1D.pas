@@ -85,6 +85,43 @@ unit uArtery1D;
   A small wave exp(i (w t - k x)) then has k = (w/c) / sqrt(1 + i w
   WallTau): its loss per wavelength grows with frequency.
 
+  SPECTRAL ELEMENTS   With Order = P > 1 each element carries P + 1
+  Gauss-Lobatto-Legendre nodes and the Lagrange polynomials through
+  them, and every integral above is done by the Gauss-Lobatto rule on
+  those nodes. The weak form is the same Taylor-Galerkin one; what
+  changes is that
+    - the mass matrix is diagonal (no solve), each node's entry its
+      quadrature weight;
+    - F_x at a node is the element's differentiation matrix on the
+      nodal F, and H, S_U are taken at the nodes, not at mid-element;
+    - A0' and beta' are the exact derivatives;
+    - the wall's diffusion has a banded matrix of half-width P
+      (Cholesky) in place of the tridiagonal one.
+  Ends and junctions are untouched: they use the end nodes only. The
+  stable step is set by the smallest node spacing, which falls as
+  1/P^2 near the element ends (SemStable below).
+
+  SECOND ORDER IN TIME   The Taylor-Galerkin step is second order, but
+  three things around it are first order: the wall's backward Euler
+  step, the Windkessels' backward Euler step, and the outgoing
+  characteristic taken from the end node at the old time. With
+  TArterialTree.SecondOrder each is replaced:
+    - the wall: Strang splitting, half a step before and half after
+      the Taylor-Galerkin step, each half by the two-stage L-stable
+      SDIRK2 rule (gamma = 1 - 1/sqrt 2), which is two backward Euler
+      solves of gamma x the half step;
+    - the Windkessel: its pressure is first predicted to mid-step, the
+      junction is solved with that, and the midpoint rule advances it;
+    - the characteristic: its value at mid-step, which is its value at
+      the old time a distance (u +- c) dt/2 inside the vessel,
+      interpolated in the end element.
+  It also needs the wall step to leave the end nodes' flow alone (the
+  junction sets it): with no viscous flux applied there instead, as
+  first written, a layer of thickness sqrt(diffusivity dt) forms at
+  every vessel end and the solution does not converge as dt falls.
+  SecondOrder is the default since 2026-12-12; False gives the scheme
+  as first written.
+
   Units: cm, g, s (pressures dyn/cm2; the callers convert to mmHg). }
 
 {$mode delphi}{$H+}
@@ -95,20 +132,36 @@ uses
   SysUtils, Math;
 
 const
+  { the stable step of the spectral elements, as a fraction of
+    (smallest node spacing) / (|u| + c): found by trial (see the notes) }
+  SemStable: Double = 0.7;
   Rho = 1.06;        { blood, g/cm3 }
   Visc = 0.04;       { poise }
   mmHg = 1333.22;    { dyn/cm2 }
 
 type
+  TDArr = array of Double;
+  TDArr2 = array of array of Double;
   TFlowFn = function(t: Double): Double of object;
 
   TVessel = class
   private
     FF1, FF2, FL1, FL2, FSL, FR1, FR2, FD1, FD2, FCp: array of Double;
+    FXi, FWq: TDArr;                     { Gauss-Lobatto nodes and weights }
+    FDm: TDArr2;       { d(phi_j)/d(xi) at xi_q: FDm[q][j] }
+    FBand: array of array of Double;     { Relax's banded matrix }
+    procedure AdvanceSEM(dt, KR: Double);
+    procedure RelaxSEM(dt: Double);
+    function NodeDeriv(const F: array of Double; i: Integer): Double;
+    function Interp(const F: array of Double; s: Double): Double;
   public
     Name: string;
     NNode: Integer;
-    Len, Dx: Double;
+    Order, NElem: Integer;     { polynomial order (1 = linear) and elements }
+    HEl: Double;               { element length }
+    X: array of Double;        { node positions }
+    W: array of Double;        { each node's quadrature weight (its mass) }
+    Len, Dx: Double;           { Dx: the smallest node spacing }
     RIn, ROut: Double;         { radii at P0, cm }
     Aortic: Boolean;
     JIn, JOut: Integer;        { junctions at x = 0 and x = Len }
@@ -116,12 +169,13 @@ type
     A0, Beta, C0, DA0, DBeta: array of Double;
     Gam: array of Double;      { wall viscosity Gamma; all 0 = elastic }
     Viscous: Boolean;
+    PinEnds: Boolean;          { the wall step leaves the end nodes' flow alone }
     StiffUsed: Double;
     A, Q: array of Double;
     BndA, BndQ: array[0..1] of Double;   { the ends at the new time }
     { NElem elements; the wave speed at P0 from WaveSpeed(diameter),
       times sqrt(Stiff) }
-    procedure Discretise(NElem: Integer; Stiff, APRef: Double);
+    procedure Discretise(ANElem: Integer; Stiff, APRef: Double; AOrder: Integer = 1);
     function Pressure(i: Integer): Double;
     function Speed(i: Integer): Double;
     { at the fraction s of the length }
@@ -137,6 +191,11 @@ type
     function ViscousPressure(i: Integer): Double;
     { the split-off diffusion of Q over dt }
     procedure Relax(dt: Double);
+    { the same over dt by SDIRK2: second order, L-stable }
+    procedure Relax2(dt: Double);
+    { the outgoing characteristic variable u +- 4 (c - c0) at the old
+      time, Dist inside the vessel from its far (AtEnd) or near end }
+    function OutgoingW(AtEnd: Boolean; Dist: Double): Double;
   end;
 
   TJunction = record
@@ -163,6 +222,9 @@ type
     J: array of TJunction;
     P0, PV, KR: Double;
     WallTau: Double;       { wall retardation time phi/E, s; 0 = elastic. Set before Build }
+    Order: Integer;        { element order, 1 = linear (the default). Set before Build }
+    SecondOrder: Boolean;  { second-order wall, Windkessel and end treatment (default True) }
+    SecondMask: Integer;   { which of them: 1 wall, 2 Windkessel, 4 ends, 8 wall step holds the end flows; 15 = all }
     Time: Double;
     Inflow: TFlowFn;
     constructor Create;
@@ -207,14 +269,85 @@ end;
 
 { ---- TVessel ---- }
 
-procedure TVessel.Discretise(NElem: Integer; Stiff, APRef: Double);
+{ the P + 1 Gauss-Lobatto-Legendre nodes and weights on -1 .. 1 and the
+  differentiation matrix of the Lagrange polynomials through them }
+procedure GaussLobatto(P: Integer; var Xi, Wq: TDArr; var Dm: TDArr2);
 var
-  i: Integer;
-  r, c: Double;
+  i, j, k, it: Integer;
+  xx, p0, p1, p2, dx_: Double;
+  LP: array of Double;
+
+  function Legendre(v: Double): Double;
+  var
+    kk: Integer;
+    a, b, c: Double;
+  begin
+    a := 1; b := v;
+    for kk := 2 to P do
+    begin
+      c := ((2 * kk - 1) * v * b - (kk - 1) * a) / kk;
+      a := b; b := c;
+    end;
+    Result := b;
+  end;
+
 begin
-  NNode := NElem + 1;
-  Dx := Len / NElem;
+  SetLength(LP, P + 1);
+  Xi[0] := -1; Xi[P] := 1;
+  for i := 1 to P - 1 do
+  begin
+    xx := -Cos(Pi * i / P);
+    for it := 1 to 100 do
+    begin
+      { Newton on (1 - x^2) P'(x) = P (P_(P-1) - x P_P) }
+      p0 := 1; p1 := xx;
+      for k := 2 to P do
+      begin
+        p2 := ((2 * k - 1) * xx * p1 - (k - 1) * p0) / k;
+        p0 := p1; p1 := p2;
+      end;
+      dx_ := (xx * p1 - p0) / ((P + 1) * p1);
+      xx := xx - dx_;
+      if Abs(dx_) < 1e-15 then Break;
+    end;
+    Xi[i] := xx;
+  end;
+  for i := 0 to P do
+  begin
+    LP[i] := Legendre(Xi[i]);
+    Wq[i] := 2 / (P * (P + 1) * LP[i] * LP[i]);
+  end;
+  for i := 0 to P do
+    for j := 0 to P do
+      if i <> j then Dm[i][j] := LP[i] / (LP[j] * (Xi[i] - Xi[j]))
+      else if i = 0 then Dm[i][j] := -0.25 * P * (P + 1)
+      else if i = P then Dm[i][j] := 0.25 * P * (P + 1)
+      else Dm[i][j] := 0;
+end;
+
+procedure TVessel.Discretise(ANElem: Integer; Stiff, APRef: Double; AOrder: Integer);
+var
+  i, e, k: Integer;
+  r, c, dr: Double;
+begin
+  Order := Max(1, AOrder);
+  NElem := ANElem;
+  NNode := NElem * Order + 1;
+  HEl := Len / NElem;
   PRef := APRef;
+  SetLength(X, NNode); SetLength(W, NNode);
+  SetLength(FXi, Order + 1); SetLength(FWq, Order + 1);
+  SetLength(FDm, Order + 1, Order + 1);
+  GaussLobatto(Order, FXi, FWq, FDm);
+  for i := 0 to NNode - 1 do W[i] := 0;
+  for e := 0 to NElem - 1 do
+    for k := 0 to Order do
+    begin
+      X[e * Order + k] := HEl * (e + 0.5 * (FXi[k] + 1));
+      W[e * Order + k] := W[e * Order + k] + 0.5 * HEl * FWq[k];
+    end;
+  X[NNode - 1] := Len;
+  Dx := HEl * 0.5 * (FXi[1] - FXi[0]);
   SetLength(A0, NNode); SetLength(Beta, NNode); SetLength(C0, NNode);
   SetLength(DA0, NNode); SetLength(DBeta, NNode);
   SetLength(A, NNode); SetLength(Q, NNode);
@@ -222,9 +355,12 @@ begin
   SetLength(FF1, NNode); SetLength(FF2, NNode); SetLength(FL1, NNode); SetLength(FL2, NNode);
   SetLength(FSL, NNode); SetLength(FR1, NNode); SetLength(FR2, NNode);
   SetLength(FD1, NNode); SetLength(FD2, NNode); SetLength(FCp, NNode);
+  SetLength(FBand, NNode, Order + 1);
+  dr := (ROut - RIn) / Len;
   for i := 0 to NNode - 1 do
   begin
-    r := RIn + (ROut - RIn) * i / NElem;
+    if Order = 1 then r := RIn + (ROut - RIn) * i / NElem
+    else r := RIn + dr * X[i];
     c := WaveSpeed(2 * r) * Sqrt(Stiff);
     A0[i] := Pi * r * r;
     C0[i] := c;
@@ -232,7 +368,11 @@ begin
     A[i] := A0[i];
     Q[i] := 0;
     Gam[i] := 0;
+    { exact: A0 = pi r^2, and beta goes as c^2 / r = r^-1.6 }
+    DA0[i] := 2 * Pi * r * dr;
+    DBeta[i] := -1.6 * Beta[i] * dr / r;
   end;
+  if Order = 1 then
   for i := 0 to NNode - 1 do
     if i = 0 then
     begin
@@ -246,6 +386,50 @@ begin
     begin
       DA0[i] := (A0[i + 1] - A0[i - 1]) / (2 * Dx); DBeta[i] := (Beta[i + 1] - Beta[i - 1]) / (2 * Dx);
     end;
+end;
+
+{ dF/dx at node i from the element's polynomial; at a node two elements
+  share, the mean of the two }
+function TVessel.NodeDeriv(const F: array of Double; i: Integer): Double;
+var
+  e, k, j, cnt: Integer;
+  d: Double;
+begin
+  Result := 0; cnt := 0;
+  e := Min(i div Order, NElem - 1);
+  k := i - e * Order;
+  repeat
+    d := 0;
+    for j := 0 to Order do d := d + FDm[k][j] * F[e * Order + j];
+    Result := Result + d * 2 / HEl;
+    Inc(cnt);
+    { the same node as the last of the element before }
+    if (k = 0) and (e > 0) and (cnt = 1) then
+    begin
+      Dec(e); k := Order;
+    end
+    else Break;
+  until False;
+  Result := Result / cnt;
+end;
+
+{ the element polynomial through the nodal F at the fraction s of the length }
+function TVessel.Interp(const F: array of Double; s: Double): Double;
+var
+  e, j, k: Integer;
+  t, l: Double;
+begin
+  s := EnsureRange(s, 0, 1) * NElem;
+  e := Min(Floor(s), NElem - 1);
+  t := 2 * (s - e) - 1;
+  Result := 0;
+  for j := 0 to Order do
+  begin
+    l := 1;
+    for k := 0 to Order do
+      if k <> j then l := l * (t - FXi[k]) / (FXi[j] - FXi[k]);
+    Result := Result + l * F[e * Order + j];
+  end;
 end;
 
 function TVessel.Pressure(i: Integer): Double;
@@ -267,7 +451,8 @@ function TVessel.ViscousPressure(i: Integer): Double;
 var
   dq: Double;
 begin
-  if i = 0 then dq := (Q[1] - Q[0]) / Dx
+  if Order > 1 then dq := NodeDeriv(Q, i)
+  else if i = 0 then dq := (Q[1] - Q[0]) / Dx
   else if i = NNode - 1 then dq := (Q[i] - Q[i - 1]) / Dx
   else dq := (Q[i + 1] - Q[i - 1]) / (2 * Dx);
   Result := -Gam[i] / (A0[i] * Sqrt(A[i])) * dq;
@@ -286,6 +471,11 @@ var
 
 begin
   if not Viscous then Exit;
+  if Order > 1 then
+  begin
+    RelaxSEM(dt);
+    Exit;
+  end;
   n := NNode;
   { (w/A)(Qn - Q) + sum over the node's elements of Ke (Qn_i - Qn_j) = 0 }
   kl := 0;
@@ -295,6 +485,11 @@ begin
     if (i = 0) or (i = n - 1) then w := 0.5 * Dx else w := Dx;
     b := w / A[i] + kl + kr_;
     FR2[i] := w / A[i] * Q[i];
+    if PinEnds and ((i = 0) or (i = n - 1)) then
+    begin
+      b := b + 1e9 * w / A[i];
+      FR2[i] := FR2[i] + 1e9 * w / A[i] * Q[i];
+    end;
     if i = 0 then den := b else
     begin
       den := b + kl * FCp[i - 1];
@@ -308,6 +503,46 @@ begin
   for i := 0 to n - 1 do Q[i] := FR2[i];
 end;
 
+procedure TVessel.Relax2(dt: Double);
+const
+  Gm = 0.29289321881345254;   { 1 - 1/sqrt 2 }
+var
+  i: Integer;
+  Old: array of Double;
+begin
+  if not Viscous then Exit;
+  SetLength(Old, NNode);
+  for i := 0 to NNode - 1 do Old[i] := Q[i];
+  Relax(Gm * dt);                       { stage 1: Y1 }
+  for i := 0 to NNode - 1 do
+    Q[i] := Old[i] + (1 - Gm) / Gm * (Q[i] - Old[i]);
+  Relax(Gm * dt);                       { stage 2, which is the result }
+end;
+
+function TVessel.OutgoingW(AtEnd: Boolean; Dist: Double): Double;
+var
+  b, j, k, i: Integer;
+  t, l, sg: Double;
+begin
+  if AtEnd then
+  begin
+    b := (NElem - 1) * Order; sg := 1; t := 1 - 2 * Dist / HEl;
+  end
+  else
+  begin
+    b := 0; sg := -1; t := -1 + 2 * Dist / HEl;
+  end;
+  Result := 0;
+  for j := 0 to Order do
+  begin
+    l := 1;
+    for k := 0 to Order do
+      if k <> j then l := l * (t - FXi[k]) / (FXi[j] - FXi[k]);
+    i := b + j;
+    Result := Result + l * (Q[i] / A[i] + sg * 4 * (Speed(i) - C0[i]));
+  end;
+end;
+
 function TVessel.Speed(i: Integer): Double;
 begin
   Result := Sqrt(Beta[i] * Sqrt(A[i]) / (2 * Rho));
@@ -318,6 +553,11 @@ var
   i: Integer;
   f: Double;
 begin
+  if Order > 1 then
+  begin
+    for i := 0 to NNode - 1 do FD1[i] := Pressure(i);
+    Exit(Interp(FD1, s));
+  end;
   f := EnsureRange(s, 0, 1) * (NNode - 1);
   i := Min(Floor(f), NNode - 2);
   f := f - i;
@@ -329,6 +569,7 @@ var
   i: Integer;
   f: Double;
 begin
+  if Order > 1 then Exit(Interp(Q, s));
   f := EnsureRange(s, 0, 1) * (NNode - 1);
   i := Min(Floor(f), NNode - 2);
   f := f - i;
@@ -340,6 +581,11 @@ var
   i: Integer;
 begin
   Result := 0;
+  if Order > 1 then
+  begin
+    for i := 0 to NNode - 1 do Result := Result + W[i] * A[i];
+    Exit;
+  end;
   for i := 0 to NNode - 2 do Result := Result + 0.5 * Dx * (A[i] + A[i + 1]);
 end;
 
@@ -352,7 +598,8 @@ begin
   Result := 0;
   for i := 0 to NNode - 1 do
   begin
-    if (i = 0) or (i = NNode - 1) then w := 0.5 * Dx else w := Dx;
+    if Order > 1 then w := Self.W[i]
+    else if (i = 0) or (i = NNode - 1) then w := 0.5 * Dx else w := Dx;
     Result := Result + w * A0[i] / (Rho * C0[i] * C0[i]);
   end;
 end;
@@ -372,6 +619,11 @@ var
   sA, sA0, S2, d1, d2, Am, Qm, um, bm, sAm, sA0m, dBm, dA0m: Double;
   H21, H22, SUA, SUQ, hf1, hf2, sf2, m1, m2, w: Double;
 begin
+  if Order > 1 then
+  begin
+    AdvanceSEM(dt, KR);
+    Exit;
+  end;
   n := NNode;
   for i := 0 to n - 1 do
   begin
@@ -455,11 +707,153 @@ begin
   end;
 end;
 
+{ the same Taylor-Galerkin step on spectral elements: every integral by
+  the Gauss-Lobatto rule on the nodes, so the mass matrix is diagonal }
+procedure TVessel.AdvanceSEM(dt, KR: Double);
+var
+  i, e, qp, j, n, b: Integer;
+  sA, sA0, S2, u, d1, d2, H21, H22, SUA, SUQ, hf1, hf2, sf2, g1, g2, m1, m2, wq: Double;
+begin
+  n := NNode;
+  for i := 0 to n - 1 do
+  begin
+    sA := Sqrt(A[i]); sA0 := Sqrt(A0[i]);
+    FF1[i] := Q[i];
+    FF2[i] := Q[i] * Q[i] / A[i] + Beta[i] * (A[i] * sA - A0[i] * sA0) / (3 * Rho);
+    S2 := -KR * Q[i] / A[i]
+      - DBeta[i] / Rho * (2 / 3 * A[i] * sA - A[i] * sA0 + A0[i] * sA0 / 3)
+      + Beta[i] * DA0[i] / (2 * Rho * sA0) * (A[i] - A0[i]);
+    FL1[i] := FF1[i] + 0.5 * dt * S2;
+    FL2[i] := FF2[i] + 0.5 * dt * 2 * Q[i] / A[i] * S2;
+    FSL[i] := S2 * (1 - 0.5 * dt * KR / A[i]);
+    FR1[i] := 0; FR2[i] := 0;
+  end;
+  for e := 0 to NElem - 1 do
+  begin
+    b := e * Order;
+    for qp := 0 to Order do
+    begin
+      i := b + qp;
+      { F_x at this node, from this element }
+      d1 := 0; d2 := 0;
+      for j := 0 to Order do
+      begin
+        d1 := d1 + FDm[qp][j] * FF1[b + j];
+        d2 := d2 + FDm[qp][j] * FF2[b + j];
+      end;
+      d1 := d1 * 2 / HEl; d2 := d2 * 2 / HEl;
+      sA := Sqrt(A[i]); sA0 := Sqrt(A0[i]);
+      u := Q[i] / A[i];
+      H21 := -u * u + Beta[i] * sA / (2 * Rho);
+      H22 := 2 * u;
+      SUA := KR * Q[i] / (A[i] * A[i]) - DBeta[i] / Rho * (sA - sA0)
+        + Beta[i] * DA0[i] / (2 * Rho * sA0);
+      SUQ := -KR / A[i];
+      hf1 := d2;
+      hf2 := H21 * d1 + H22 * d2;
+      sf2 := SUA * d1 + SUQ * d2;
+      { (g, psi_x) = sum over qp of w_q g_q FDm[qp][j] }
+      g1 := FWq[qp] * (dt * FL1[i] - 0.5 * dt * dt * hf1);
+      g2 := FWq[qp] * (dt * FL2[i] - 0.5 * dt * dt * hf2);
+      for j := 0 to Order do
+      begin
+        FR1[b + j] := FR1[b + j] + g1 * FDm[qp][j];
+        FR2[b + j] := FR2[b + j] + g2 * FDm[qp][j];
+      end;
+      wq := 0.5 * HEl * FWq[qp];
+      FR2[i] := FR2[i] + wq * (dt * FSL[i] - 0.5 * dt * dt * sf2);
+    end;
+  end;
+  for i := 0 to 1 do
+  begin
+    if i = 0 then e := 0 else e := n - 1;
+    m1 := BndQ[i];
+    m2 := BndQ[i] * BndQ[i] / BndA[i]
+      + Beta[e] * (BndA[i] * Sqrt(BndA[i]) - A0[e] * Sqrt(A0[e])) / (3 * Rho);
+    if i = 0 then
+    begin
+      FR1[e] := FR1[e] + dt * m1; FR2[e] := FR2[e] + dt * m2;
+    end
+    else
+    begin
+      FR1[e] := FR1[e] - dt * m1; FR2[e] := FR2[e] - dt * m2;
+    end;
+  end;
+  for i := 0 to n - 1 do
+  begin
+    A[i] := A[i] + FR1[i] / W[i];
+    Q[i] := Q[i] + FR2[i] / W[i];
+  end;
+end;
+
+{ the wall's diffusion of Q, backward Euler:
+    (W/A)(Qn - Q) + K Qn = 0,
+    K[i][j] = dt/rho (2/h) sum over q of w_q g_q FDm[q][i] FDm[q][j],
+  symmetric, positive definite, of half-width Order: Cholesky in the band }
+procedure TVessel.RelaxSEM(dt: Double);
+var
+  i, j, k, e, qp, b, n, lo: Integer;
+  g, s: Double;
+begin
+  n := NNode;
+  { FBand[i][d] = entry (i, i - d) }
+  for i := 0 to n - 1 do
+  begin
+    for j := 0 to Order do FBand[i][j] := 0;
+    FBand[i][0] := W[i] / A[i];
+    FR2[i] := W[i] / A[i] * Q[i];
+    if PinEnds and ((i = 0) or (i = n - 1)) then
+    begin
+      FBand[i][0] := FBand[i][0] * (1 + 1e9);
+      FR2[i] := FR2[i] * (1 + 1e9);
+    end;
+  end;
+  for e := 0 to NElem - 1 do
+  begin
+    b := e * Order;
+    for qp := 0 to Order do
+    begin
+      g := dt / Rho * 2 / HEl * FWq[qp] * Gam[b + qp] / (A0[b + qp] * Sqrt(A[b + qp]));
+      for i := 0 to Order do
+        for j := 0 to i do
+          FBand[b + i][i - j] := FBand[b + i][i - j] + g * FDm[qp][i] * FDm[qp][j];
+    end;
+  end;
+  for i := 0 to n - 1 do
+  begin
+    lo := Max(0, i - Order);
+    for j := lo to i do
+    begin
+      s := FBand[i][i - j];
+      for k := Max(lo, j - Order) to j - 1 do
+        s := s - FBand[i][i - k] * FBand[j][j - k];
+      if j < i then FBand[i][i - j] := s / FBand[j][0]
+      else FBand[i][0] := Sqrt(s);
+    end;
+  end;
+  for i := 0 to n - 1 do
+  begin
+    s := FR2[i];
+    for k := Max(0, i - Order) to i - 1 do s := s - FBand[i][i - k] * FR2[k];
+    FR2[i] := s / FBand[i][0];
+  end;
+  for i := n - 1 downto 0 do
+  begin
+    s := FR2[i];
+    for k := i + 1 to Min(n - 1, i + Order) do s := s - FBand[k][k - i] * FR2[k];
+    FR2[i] := s / FBand[i][0];
+  end;
+  for i := 0 to n - 1 do Q[i] := FR2[i];
+end;
+
 { ---- TArterialTree ---- }
 
 constructor TArterialTree.Create;
 begin
   inherited Create;
+  Order := 1;
+  SecondMask := 15;
+  SecondOrder := True;
   P0 := 80 * mmHg;
   PV := 0;
   KR := 8 * Pi * Visc / Rho;
@@ -531,9 +925,9 @@ begin
   for i := 0 to High(Vessels) do
     with Vessels[i] do
       if Aortic then
-        Discretise(Max(4, Round(Len / HTarget)), AorticStiff, P0)
+        Discretise(Max(IfThen(Self.Order > 1, 1, 4), Round(Len / HTarget)), AorticStiff, P0, Self.Order)
       else
-        Discretise(Max(4, Round(Len / HTarget)), OtherStiff, P0);
+        Discretise(Max(IfThen(Self.Order > 1, 1, 4), Round(Len / HTarget)), OtherStiff, P0, Self.Order);
   tot := 0;
   for i := 0 to High(J) do tot := tot + J[i].Fraction;
   for i := 0 to High(J) do
@@ -563,7 +957,11 @@ begin
         J[i].G := 1 / rb;
     end;
   end;
-  for i := 0 to High(Vessels) do Vessels[i].SetWallTau(WallTau);
+  for i := 0 to High(Vessels) do
+  begin
+    Vessels[i].SetWallTau(WallTau);
+    Vessels[i].PinEnds := SecondOrder and (SecondMask and 8 <> 0);
+  end;
   Reset;
 end;
 
@@ -595,7 +993,10 @@ var
 begin
   Result := MaxDouble;
   for i := 0 to High(Vessels) do
-    Result := Min(Result, Vessels[i].Dx / Vessels[i].MaxSignal);
+    if Vessels[i].Order > 1 then
+      Result := Min(Result, SemStable * Sqrt(3) * Vessels[i].Dx / Vessels[i].MaxSignal)
+    else
+      Result := Min(Result, Vessels[i].Dx / Vessels[i].MaxSignal);
   Result := CFL * Result / Sqrt(3);
 end;
 
@@ -634,6 +1035,7 @@ var
   uu, pp: array[0..2] of Double;
   Qin, u, c, big, f, h, nrm, scale: Double;
   Ve: TVessel;
+  PcUse: Double;
 
   procedure Resid(const xa: array of Double; var res: array of Double);
   var
@@ -648,16 +1050,23 @@ var
       pp[kk] := P0 + Bet[kk] * (Sqrt(xa[kk]) - Sqrt(Az[kk]));
       flow := flow + Sg[kk] * xa[kk] * uu[kk];
     end;
-    res[0] := flow - J[jn].G * (pp[0] - J[jn].Pc);
+    res[0] := flow - J[jn].G * (pp[0] - PcUse);
     for kk := 1 to J[jn].NV - 1 do
       res[kk] := (pp[kk] + 0.5 * Rho * uu[kk] * uu[kk] - pp[0] - 0.5 * Rho * uu[0] * uu[0]) / scale;
   end;
 
 begin
+  if SecondOrder and (SecondMask and 1 <> 0) then
+    for k := 0 to High(Vessels) do Vessels[k].Relax2(0.5 * dt);
   for jn := 0 to High(J) do
   begin
     m := J[jn].NV;
     if m = 0 then Continue;
+    PcUse := J[jn].Pc;
+    { the Windkessel's pressure at mid-step, from the last step's flow }
+    if SecondOrder and (SecondMask and 2 <> 0) and (J[jn].C > 0) then
+      PcUse := J[jn].Pc + 0.5 * dt / J[jn].C
+        * (J[jn].G * (J[jn].P - J[jn].Pc) - (J[jn].Pc - PV) / J[jn].R2);
     if J[jn].HasInflow and Assigned(Inflow) then Qin := Inflow(Time + 0.5 * dt) else Qin := 0;
     for k := 0 to m - 1 do
     begin
@@ -672,6 +1081,8 @@ begin
       end;
       u := Ve.Q[i] / Ve.A[i]; c := Ve.Speed(i);
       WStar[k] := u + Sg[k] * 4 * (c - Ve.C0[i]);
+      if SecondOrder and (SecondMask and 4 <> 0) then
+        WStar[k] := Ve.OutgoingW(J[jn].AtEnd[k], Max(0, (c + Sg[k] * u)) * 0.5 * dt);
       Bet[k] := Ve.Beta[i]; Cz[k] := Ve.C0[i]; Az[k] := Ve.A0[i];
       x[k] := Ve.A[i];
     end;
@@ -722,8 +1133,10 @@ begin
     end;
     Resid(x, r);
     J[jn].P := pp[0];
-    J[jn].QLeak := J[jn].G * (pp[0] - J[jn].Pc);
-    if J[jn].C > 0 then
+    J[jn].QLeak := J[jn].G * (pp[0] - PcUse);
+    if SecondOrder and (SecondMask and 2 <> 0) and (J[jn].C > 0) then
+      J[jn].Pc := J[jn].Pc + dt / J[jn].C * (J[jn].QLeak - (PcUse - PV) / J[jn].R2)
+    else if J[jn].C > 0 then
       J[jn].Pc := (J[jn].Pc + dt / J[jn].C * (J[jn].QLeak + PV / J[jn].R2))
         / (1 + dt / (J[jn].C * J[jn].R2))
     else
@@ -739,7 +1152,8 @@ begin
   for k := 0 to High(Vessels) do
   begin
     Vessels[k].Advance(dt, KR);
-    Vessels[k].Relax(dt);
+    if SecondOrder and (SecondMask and 1 <> 0) then Vessels[k].Relax2(0.5 * dt)
+    else Vessels[k].Relax(dt);
   end;
   Time := Time + dt;
 end;
