@@ -19,6 +19,7 @@ library.
 | `demos/O2Entrainment` | Delivered O2 % against the entrainment ratio, with Venturi valve ratings. |
 | `demos/BioSpectra` | Spectra of ECG, EEG, arterial pressure and anaesthesia EEG (VitalDB), plus EEG bispectrum and bicoherence. |
 | `demos/GlassSpine` | Spinal anaesthesia in real time: hyperbaric and plain bupivacaine spreading through a transparent dural sac under gravity, with CSF pulsation, on the GPU (OpenCL). |
+| `demos/LifeExpectancy` | UK actuarial (period) life expectancy against age for males and females, from the ONS national life tables 2023-2025, with earlier periods back to 1980-1982 for comparison. |
 | `FEM4/Examples/ThermEx1` | Core temperature of an anaesthetised adult losing heat in a cold theatre. |
 | `FEM4/Examples/Defibrillation` | Current spread from a 200 J defibrillator shock through a torso. |
 | `FEM4/Examples/HFJV` | High-frequency jet ventilation in a supine adult: lumped thorax and FEM abdomen, in the frequency and time domains. |
@@ -86,4 +87,5 @@ Kaps-Rentrop integrators ported from *Numerical Recipes*
 (`Anaesthetics/PK-PD/kaps_Rentrop.PAS`,
 `Anaesthetics/PK-PD_FPC/uKapsRentrop.pas`), on Numerical Recipes' own
 terms; and the recorded data under `demos/BioSpectra/data/` (see its
-`README.md` for sources and terms).
+`README.md` for sources and terms); and the ONS life tables in
+`demos/LifeExpectancy/lifetables.inc` (Open Government Licence v3.0).

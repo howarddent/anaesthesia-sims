@@ -30,6 +30,7 @@ in newVM's `CLAUDE.md`.
 | `demos/O2Entrainment/` | Delivered O2 % against entrainment ratio |
 | `demos/BioSpectra/` | ECG, EEG, arterial pressure, anaesthesia EEG and bispectrum spectra |
 | `demos/GlassSpine/` | Spinal anaesthesia: bupivacaine spread in a glass dural sac, OpenCL |
+| `demos/LifeExpectancy/` | UK actuarial (period) life expectancy against age, from the ONS national life tables |
 | `FEM4/Examples/ThermEx1/` | Core temperature of an anaesthetised adult in a cold theatre (FEM4 `TThermalEngine`) |
 | `FEM4/Examples/ThermSlab/` | Verification of FEM4's 3-D conduction against a slab (ThermEx1's check) |
 | `FEM4/Examples/Defibrillation/` | Current spread from a 200 J shock through a torso; reuses ThermEx1's trunk |
@@ -3264,3 +3265,33 @@ Each is a standalone Lazarus project (own `.lpi`/`.lpr`/form unit/`.lfm`), built
     resource compile.
   - FPC duplicate identifiers hit again: `T`/`t`, `l`/`L`, and `Color`,
     `Caption`, `Parent` and `Tag` as parameters on a control or form.
+- **`LifeExpectancy`** (added 2026-12-20) — UK actuarial life expectancy
+  against age, males and females, on a `TVMPlot2D`
+  (`ulifeexpmain.pas/.lfm`). Things worth knowing:
+  - **Data**: ONS "National life tables: UK" (OGL v3.0), the 2023-2025
+    edition released 10 December 2026, compiled in as `lifetables.inc`
+    (156 kB): `LifeEx` and `LifeLx[period, sex, age]` for all 44
+    three-year periods back to 1980-1982, ages 0-100, period 0 the
+    latest. `make_life_data.py <workbook.xlsx>` regenerates it with the
+    standard library only (an .xlsx is a zip of XML); its header has the
+    dataset page. The workbook is in `~/data/lifeExpectancy-src/` on the
+    P620. To update, download the new edition and rerun the script: the
+    program takes the latest period and the release date from the file.
+  - **These are period tables**: ex assumes the period's death rates at
+    every later age, with no allowance for future change, so it is not a
+    forecast for someone alive now. The form and memo say so.
+  - **Three views** (radio group): expected years remaining (ex);
+    expected age at death (x + ex); and the chance of surviving to each
+    later age from the age in the spin edit, 100 l(a)/l(x), with a 50 %
+    line. An earlier period can be drawn dashed beside the latest
+    ("Compare with"). The chosen age is marked on the curves.
+  - **Memo**: at the chosen age, years remaining, expected and median age
+    at death (lx interpolated within the year; "over 100" when more than
+    half reach the table's last age) and the chance of reaching each
+    later decade, plus the change since the comparison period, and a
+    table of ex and survivors by decade of age.
+  - **Figures** (2023-2025): at birth 79.35 years for males and 83.25
+    for females; at 60, 22.97 and 25.64, median age at death 84.2 and
+    87.0; since 1980-1982, +8.54 and +6.44 years at birth.
+  - `--snapshot=<file.png>` saves the plot, prints the memo and exits;
+    `--age=<0..100>`, `--show=<0..2>`, `--compare=<period>`.
