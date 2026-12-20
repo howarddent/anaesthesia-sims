@@ -1,0 +1,125 @@
+object Form1: TForm1
+  Left = 300
+  Height = 950
+  Top = 120
+  Width = 1100
+  Caption = 'UK life expectancy by age (ONS national life tables)'
+  ClientHeight = 950
+  ClientWidth = 1100
+  Position = poScreenCenter
+  LCLVersion = '4.99.0.0'
+  OnCreate = FormCreate
+  OnShow = FormShow
+  object pnlControls: TPanel
+    Left = 0
+    Height = 460
+    Top = 0
+    Width = 1100
+    Align = alTop
+    BevelOuter = bvNone
+    ClientHeight = 460
+    ClientWidth = 1100
+    TabOrder = 0
+    object rgShow: TRadioGroup
+      Left = 8
+      Height = 104
+      Top = 4
+      Width = 330
+      AutoFill = True
+      Caption = 'Show'
+      Columns = 1
+      ItemIndex = 0
+      Items.Strings = (
+        'Expected years remaining'
+        'Expected age at death'
+        'Chance of surviving from your age'
+      )
+      TabOrder = 0
+      OnClick = ControlChange
+    end
+    object lblAge: TLabel
+      Left = 356
+      Height = 15
+      Top = 16
+      Width = 90
+      Caption = 'Your age:'
+    end
+    object seAge: TSpinEdit
+      Left = 460
+      Height = 23
+      Top = 12
+      Width = 80
+      MaxValue = 100
+      TabOrder = 1
+      Value = 60
+      OnChange = ControlChange
+    end
+    object cbMale: TCheckBox
+      Left = 356
+      Height = 19
+      Top = 46
+      Width = 80
+      Caption = 'Males'
+      Checked = True
+      State = cbChecked
+      TabOrder = 2
+      OnChange = ControlChange
+    end
+    object cbFemale: TCheckBox
+      Left = 460
+      Height = 19
+      Top = 46
+      Width = 90
+      Caption = 'Females'
+      Checked = True
+      State = cbChecked
+      TabOrder = 3
+      OnChange = ControlChange
+    end
+    object lblCompare: TLabel
+      Left = 356
+      Height = 15
+      Top = 82
+      Width = 100
+      Caption = 'Compare with:'
+    end
+    object cbCompare: TComboBox
+      Left = 460
+      Height = 27
+      Top = 76
+      Width = 130
+      ItemHeight = 0
+      Style = csDropDownList
+      TabOrder = 4
+      OnChange = ControlChange
+    end
+    object lblSource: TLabel
+      Left = 620
+      Height = 60
+      Top = 6
+      Width = 470
+      Caption = 'Source'
+    end
+    object memResults: TMemo
+      Left = 8
+      Height = 340
+      Top = 114
+      Width = 1084
+      Anchors = [akTop, akLeft, akRight]
+      Font.Name = 'Monospace'
+      ParentFont = False
+      ReadOnly = True
+      ScrollBars = ssAutoVertical
+      TabOrder = 5
+    end
+  end
+  object pnlPlot: TPanel
+    Left = 0
+    Height = 490
+    Top = 460
+    Width = 1100
+    Align = alClient
+    BevelOuter = bvNone
+    TabOrder = 1
+  end
+end

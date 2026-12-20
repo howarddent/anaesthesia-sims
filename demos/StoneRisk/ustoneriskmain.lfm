@@ -1,0 +1,13 @@
+object Form1: TForm1
+  Left = 200
+  Height = 940
+  Top = 80
+  Width = 1440
+  Caption = 'Stone surgery risk: ureteroscopy and laser against leaving the stone (not a validated clinical tool)'
+  ClientHeight = 940
+  ClientWidth = 1440
+  Position = poScreenCenter
+  LCLVersion = '4.99.0.0'
+  OnCreate = FormCreate
+  OnShow = FormShow
+end

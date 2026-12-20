@@ -30,6 +30,8 @@ in newVM's `CLAUDE.md`.
 | `demos/O2Entrainment/` | Delivered O2 % against entrainment ratio |
 | `demos/BioSpectra/` | ECG, EEG, arterial pressure, anaesthesia EEG and bispectrum spectra |
 | `demos/GlassSpine/` | Spinal anaesthesia: bupivacaine spread in a glass dural sac, OpenCL |
+| `demos/LifeExpectancy/` | UK actuarial (period) life expectancy against age, from the ONS national life tables |
+| `demos/StoneRisk/` | Risk of ureteroscopy and laser for a stone under general anaesthesia against leaving the stone; not a validated clinical tool |
 | `FEM4/Examples/ThermEx1/` | Core temperature of an anaesthetised adult in a cold theatre (FEM4 `TThermalEngine`) |
 | `FEM4/Examples/ThermSlab/` | Verification of FEM4's 3-D conduction against a slab (ThermEx1's check) |
 | `FEM4/Examples/Defibrillation/` | Current spread from a 200 J shock through a torso; reuses ThermEx1's trunk |
@@ -3452,3 +3454,74 @@ Each is a standalone Lazarus project (own `.lpi`/`.lpr`/form unit/`.lfm`), built
     resource compile.
   - FPC duplicate identifiers hit again: `T`/`t`, `l`/`L`, and `Color`,
     `Caption`, `Parent` and `Tag` as parameters on a control or form.
+- **`LifeExpectancy`** (added 2026-12-20) — UK actuarial life expectancy
+  against age, males and females, on a `TVMPlot2D`
+  (`ulifeexpmain.pas/.lfm`). Things worth knowing:
+  - **Data**: ONS "National life tables: UK" (OGL v3.0), the 2023-2025
+    edition released 10 December 2026, compiled in as `lifetables.inc`
+    (156 kB): `LifeEx` and `LifeLx[period, sex, age]` for all 44
+    three-year periods back to 1980-1982, ages 0-100, period 0 the
+    latest. `make_life_data.py <workbook.xlsx>` regenerates it with the
+    standard library only (an .xlsx is a zip of XML); its header has the
+    dataset page. The workbook is in `~/data/lifeExpectancy-src/` on the
+    P620. To update, download the new edition and rerun the script: the
+    program takes the latest period and the release date from the file.
+  - **These are period tables**: ex assumes the period's death rates at
+    every later age, with no allowance for future change, so it is not a
+    forecast for someone alive now. The form and memo say so.
+  - **Three views** (radio group): expected years remaining (ex);
+    expected age at death (x + ex); and the chance of surviving to each
+    later age from the age in the spin edit, 100 l(a)/l(x), with a 50 %
+    line. An earlier period can be drawn dashed beside the latest
+    ("Compare with"). The chosen age is marked on the curves.
+  - **Memo**: at the chosen age, years remaining, expected and median age
+    at death (lx interpolated within the year; "over 100" when more than
+    half reach the table's last age) and the chance of reaching each
+    later decade, plus the change since the comparison period, and a
+    table of ex and survivors by decade of age.
+  - **Figures** (2023-2025): at birth 79.35 years for males and 83.25
+    for females; at 60, 22.97 and 25.64, median age at death 84.2 and
+    87.0; since 1980-1982, +8.54 and +6.44 years at birth.
+  - `--snapshot=<file.png>` saves the plot, prints the memo and exits;
+    `--age=<0..100>`, `--show=<0..2>`, `--compare=<period>`.
+- **`StoneRisk`** (added 2026-12-20) — operative risk for ureteroscopy and
+  laser (with or without a stent, or a stent alone) to a kidney or ureteric
+  stone under general anaesthesia, against the risk of leaving the stone.
+  **Not a validated clinical tool**: published figures joined by assumed
+  round values, and the form says so on its first line.
+  `ustoneriskmodel.pas` is the model (no LCL; every figure a constant at
+  the top, and `EvidenceText`, shown on the second tab, gives each one's
+  source and marks the assumed ones). `ustoneriskmain.pas` builds all its
+  controls in code down a scroll box (the `.lfm` holds only the form), with
+  two `TVMPlot2D`s, cumulative sepsis and cumulative death for both
+  strategies over 1-10 years, above a memo. Things worth knowing:
+  - **Sepsis after the operation**: baseline 1 % times odds ratios (Nevo
+    2017 for stent dwell time, Bhojani 2021 for culture, diabetes and
+    ischaemic heart disease, Dai 2025 for sex, Michigan for UTI history).
+    Previous sepsis (5) and sepsis needing critical care (8) are assumed:
+    the evidence runs from 1 in 69-76 (Youssef, Pietropaolo) to Medicare's
+    30 % against 2.2 %.
+  - **Overlap rule (my assumption)**: the largest odds ratio counts in
+    full, the next at half its log, then a quarter, and so on
+    (`OverlapWeight`). Multiplying them all gave 87 % for the worst example
+    and equal half weights 60 %; the geometric rule gives 23 %. The printed
+    range uses 0.33 and 0.67.
+  - **General health**: SORT for 30-day mortality (ASA, age, urgency; only
+    sepsis beyond a typical 3 % is added to it), Lee's Revised Cardiac Risk
+    Index (an upper limit: it comes from major surgery) with severe aortic
+    stenosis doubling the odds, NAP4 for obesity and the airway.
+    `ImpliedASA` gives the least ASA grade the conditions entered allow,
+    shown beside the BMI and as a warning if a lower one is chosen.
+  - **Leaving the stone**: an assumed yearly sepsis rate by the worst
+    episode so far (0.5 % incidental to 25 % after critical care), times 3
+    for a ureteric stone, capped at 50 %. A ureteric stone that passes (68 %
+    under 5 mm, 47 % at 5-10 mm) carries it for six weeks only. After
+    surgery the rate carries on for the fraction not stone-free.
+  - PubMed, PMC and Southampton's eprints refused automated fetches, so
+    several figures come from abstracts and search summaries, not the full
+    papers. Tashiro's and Borofsky's are from memory. Check them against the
+    papers before relying on any.
+  - FPC trap: a nested function's `Result` is its own, so `AssessStone`
+    works on a local `Res` that its nested routines can reach.
+  - `--snapshot=<prefix>` saves `_sepsis.png`, `_death.png` and
+    `_window.bmp` and prints the memo; `--preset=<0..3>` picks an example.
