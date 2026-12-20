@@ -31,6 +31,7 @@ in newVM's `CLAUDE.md`.
 | `demos/BioSpectra/` | ECG, EEG, arterial pressure, anaesthesia EEG and bispectrum spectra |
 | `demos/GlassSpine/` | Spinal anaesthesia: bupivacaine spread in a glass dural sac, OpenCL |
 | `demos/LifeExpectancy/` | UK actuarial (period) life expectancy against age, from the ONS national life tables |
+| `demos/StoneRisk/` | Risk of ureteroscopy and laser for a stone under general anaesthesia against leaving the stone; not a validated clinical tool |
 | `FEM4/Examples/ThermEx1/` | Core temperature of an anaesthetised adult in a cold theatre (FEM4 `TThermalEngine`) |
 | `FEM4/Examples/ThermSlab/` | Verification of FEM4's 3-D conduction against a slab (ThermEx1's check) |
 | `FEM4/Examples/Defibrillation/` | Current spread from a 200 J shock through a torso; reuses ThermEx1's trunk |
@@ -3295,3 +3296,44 @@ Each is a standalone Lazarus project (own `.lpi`/`.lpr`/form unit/`.lfm`), built
     87.0; since 1980-1982, +8.54 and +6.44 years at birth.
   - `--snapshot=<file.png>` saves the plot, prints the memo and exits;
     `--age=<0..100>`, `--show=<0..2>`, `--compare=<period>`.
+- **`StoneRisk`** (added 2026-12-20) — operative risk for ureteroscopy and
+  laser (with or without a stent, or a stent alone) to a kidney or ureteric
+  stone under general anaesthesia, against the risk of leaving the stone.
+  **Not a validated clinical tool**: published figures joined by assumed
+  round values, and the form says so on its first line.
+  `ustoneriskmodel.pas` is the model (no LCL; every figure a constant at
+  the top, and `EvidenceText`, shown on the second tab, gives each one's
+  source and marks the assumed ones). `ustoneriskmain.pas` builds all its
+  controls in code down a scroll box (the `.lfm` holds only the form), with
+  two `TVMPlot2D`s, cumulative sepsis and cumulative death for both
+  strategies over 1-10 years, above a memo. Things worth knowing:
+  - **Sepsis after the operation**: baseline 1 % times odds ratios (Nevo
+    2017 for stent dwell time, Bhojani 2021 for culture, diabetes and
+    ischaemic heart disease, Dai 2025 for sex, Michigan for UTI history).
+    Previous sepsis (5) and sepsis needing critical care (8) are assumed:
+    the evidence runs from 1 in 69-76 (Youssef, Pietropaolo) to Medicare's
+    30 % against 2.2 %.
+  - **Overlap rule (my assumption)**: the largest odds ratio counts in
+    full, the next at half its log, then a quarter, and so on
+    (`OverlapWeight`). Multiplying them all gave 87 % for the worst example
+    and equal half weights 60 %; the geometric rule gives 23 %. The printed
+    range uses 0.33 and 0.67.
+  - **General health**: SORT for 30-day mortality (ASA, age, urgency; only
+    sepsis beyond a typical 3 % is added to it), Lee's Revised Cardiac Risk
+    Index (an upper limit: it comes from major surgery) with severe aortic
+    stenosis doubling the odds, NAP4 for obesity and the airway.
+    `ImpliedASA` gives the least ASA grade the conditions entered allow,
+    shown beside the BMI and as a warning if a lower one is chosen.
+  - **Leaving the stone**: an assumed yearly sepsis rate by the worst
+    episode so far (0.5 % incidental to 25 % after critical care), times 3
+    for a ureteric stone, capped at 50 %. A ureteric stone that passes (68 %
+    under 5 mm, 47 % at 5-10 mm) carries it for six weeks only. After
+    surgery the rate carries on for the fraction not stone-free.
+  - PubMed, PMC and Southampton's eprints refused automated fetches, so
+    several figures come from abstracts and search summaries, not the full
+    papers. Tashiro's and Borofsky's are from memory. Check them against the
+    papers before relying on any.
+  - FPC trap: a nested function's `Result` is its own, so `AssessStone`
+    works on a local `Res` that its nested routines can reach.
+  - `--snapshot=<prefix>` saves `_sepsis.png`, `_death.png` and
+    `_window.bmp` and prints the memo; `--preset=<0..3>` picks an example.

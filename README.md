@@ -20,6 +20,7 @@ library.
 | `demos/BioSpectra` | Spectra of ECG, EEG, arterial pressure and anaesthesia EEG (VitalDB), plus EEG bispectrum and bicoherence. |
 | `demos/GlassSpine` | Spinal anaesthesia in real time: hyperbaric and plain bupivacaine spreading through a transparent dural sac under gravity, with CSF pulsation, on the GPU (OpenCL). |
 | `demos/LifeExpectancy` | UK actuarial (period) life expectancy against age for males and females, from the ONS national life tables 2023-2025, with earlier periods back to 1980-1982 for comparison. |
+| `demos/StoneRisk` | Operative risk for ureteroscopy and laser to a kidney or ureteric stone under general anaesthesia (sepsis afterwards, SORT mortality, cardiac and airway risk) against the risk of leaving the stone, followed over 1-10 years. Published figures plus assumed values; not a validated clinical tool. |
 | `FEM4/Examples/ThermEx1` | Core temperature of an anaesthetised adult losing heat in a cold theatre. |
 | `FEM4/Examples/Defibrillation` | Current spread from a 200 J defibrillator shock through a torso. |
 | `FEM4/Examples/HFJV` | High-frequency jet ventilation in a supine adult: lumped thorax and FEM abdomen, in the frequency and time domains. |
