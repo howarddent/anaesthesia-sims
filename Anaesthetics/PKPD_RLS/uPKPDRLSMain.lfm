@@ -1,0 +1,61 @@
+object fmMain: TfmMain
+  Left = 160
+  Height = 860
+  Top = 80
+  Width = 1320
+  Caption = 'PK/PD model under self-tuning (RLS pole placement) control (newVM) - Dr H Dent'
+  ClientHeight = 860
+  ClientWidth = 1320
+  Position = poScreenCenter
+  LCLVersion = '4.99.0.0'
+  OnCreate = FormCreate
+  OnDestroy = FormDestroy
+  OnShow = FormShow
+  object pnlLeft: TPanel
+    Left = 0
+    Height = 860
+    Top = 0
+    Width = 262
+    Align = alLeft
+    BevelOuter = bvNone
+    TabOrder = 0
+  end
+  object pcMain: TPageControl
+    Left = 262
+    Height = 860
+    Top = 0
+    Width = 1058
+    ActivePage = tsControl
+    Align = alClient
+    TabIndex = 0
+    TabOrder = 1
+    object tsControl: TTabSheet
+      Caption = 'Controller'
+      ClientHeight = 832
+      ClientWidth = 1050
+      object pnlPlots: TPanel
+        Left = 0
+        Height = 832
+        Top = 0
+        Width = 1050
+        Align = alClient
+        BevelOuter = bvNone
+        TabOrder = 0
+        OnResize = pnlPlotsResize
+      end
+    end
+    object tsBolus: TTabSheet
+      Caption = 'Bolus'
+    end
+    object tsSymbols: TTabSheet
+      Caption = 'Chart symbols'
+    end
+  end
+  object Timer1: TTimer
+    Enabled = False
+    Interval = 20
+    OnTimer = Timer1Timer
+    Left = 320
+    Top = 64
+  end
+end

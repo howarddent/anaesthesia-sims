@@ -1,0 +1,770 @@
+{
+  This file is part of anaesthesia-sims.
+  Copyright (C) 2026 Howard Dent
+  SPDX-License-Identifier: GPL-3.0-or-later
+
+  anaesthesia-sims is free software: you can redistribute it and/or modify it under
+  the terms of the GNU General Public License as published by the Free
+  Software Foundation, either version 3 of the License, or (at your
+  option) any later version. It is distributed WITHOUT ANY WARRANTY; see
+  the file LICENSE at the top of the repository for details.
+}
+
+unit uPKPDRLSMain;
+
+{*******************************************************************************
+
+    PKPD_RLS: a self-tuning (recursive least squares, pole placement)
+    controller driving an infusion pump into a three-compartment PK/PD
+    model patient, drawn as it runs on TVMPlot2D used as a polygraph.
+
+    The Lazarus/newVM port of Dr H. Dent's Delphi FireMonkey program
+    PD_PK_Demo (prjFMXPKModel.dpr, uFMXMain.pas, 1/04/2024), which used
+    MtxVec for the model and TeeChart for the chart. Here:
+
+    - the model is ../PK-PD_FPC/uModel3Comp.pas (already on newVM);
+    - the controller is uRLSControl.pas, and the loop uPKPDSim.pas - see
+      those for what was kept and what was changed;
+    - the chart is newVM's TVMPlot2D with the polygraph features added to
+      it for this program (two Y axes, fixed ranges, hh:mm time axis,
+      scrolling), which reproduce the Delphi TPolygraf component.
+
+    The original was fixed at propofol (Eleveld), 75 kg, 1.75 m, 35, male,
+    with remifentanil commented out. The drug, model, patient, controlled
+    variable, set points, noise and pump limit are controls here. Changing
+    the drug, model, patient or controlled variable starts a new run; the
+    rest take effect at the next pump cycle.
+
+    Tabs:
+      Controller    - "Patient" above (plasma and effect-site concentration
+                      on Y1; target and measured BIS on Y2, or with
+                      effect-site control target and measurement on Y1) and
+                      "Pump" below (infusion rate on Y1, total dose on Y2).
+                      Start/Stop runs it; the original's timer handler is
+                      TPKPDSim.Step.
+      Bolus         - the original's Execute button: the analytic response
+                      to a bolus over 20 minutes, the four compartments and
+                      for propofol the BIS (which the original took from
+                      row 3 of the result, the second compartment; the
+                      effect site, row 5, is used here).
+      Chart symbols - TPolygraf's remaining features on a made-up
+                      anaesthetic record: PlotPressure's systolic,
+                      diastolic, mean, pulse and CVP symbols, a second
+                      axis, and the X axis through zero.
+
+    Command line: --snapshot=<prefix> runs --minutes (default 120) of the
+    simulation at once, saves <prefix>_patient.png, _pump.png, _bolus.png
+    and _symbols.png, prints the status text and exits. --drug=, --model=,
+    --var=bis|ce, --scroll=0|1|2 (the time axis choice) and --seed= choose
+    the run (seed 0, the default with no
+    snapshot, draws new noise each time).
+
+*******************************************************************************}
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  Classes, SysUtils, Math, Forms, Controls, Graphics, Dialogs, StdCtrls,
+  ExtCtrls, ComCtrls, Spin,
+  newVM, uBodyStats, uModel3Comp, uRLSControl, uPKPDSim, uVMPlot2D;
+
+type
+
+  { TfmMain }
+
+  TfmMain = class(TForm)
+    pnlLeft: TPanel;
+    pcMain: TPageControl;
+    tsControl: TTabSheet;
+    tsBolus: TTabSheet;
+    tsSymbols: TTabSheet;
+    pnlPlots: TPanel;
+    Timer1: TTimer;
+    procedure FormCreate(Sender: TObject);
+    procedure FormDestroy(Sender: TObject);
+    procedure FormShow(Sender: TObject);
+    procedure Timer1Timer(Sender: TObject);
+    procedure pnlPlotsResize(Sender: TObject);
+  private
+    cbDrug, cbModel, cbSex, cbVariable, cbScroll: TComboBox;
+    seWeight, seAge, seSpeed: TSpinEdit;
+    fseHeight, fseTarget1, fseTarget2, fseSwitch, fseNoise, fseMaxRate,
+      fsePole, fseBolus: TFloatSpinEdit;
+    btnStart, btnReset, btnBolus: TButton;
+    Memo1: TMemo;
+    FPatient, FPump, FBolus, FSymbols: TVMPlot2D;
+    FSim: TPKPDSim;
+    FUpdating: Boolean;
+    FSeed: Integer;
+    FNextY: Integer;
+    FSnapshot: string;
+    function AddLabel(const ACaption: string): TLabel;
+    function AddCombo(const ACaption: string; AOnChange: TNotifyEvent): TComboBox;
+    function AddSpin(const ACaption: string; AMin, AMax, AValue: Integer;
+      AOnChange: TNotifyEvent): TSpinEdit;
+    function AddFloat(const ACaption: string; AMin, AMax, AValue, AInc: Double;
+      ADecimals: Integer; AOnChange: TNotifyEvent): TFloatSpinEdit;
+    function AddButton(const ACaption: string; AOnClick: TNotifyEvent): TButton;
+    procedure AddHeading(const ACaption: string);
+    function SelectedDrug: TDrugs;
+    function SelectedModel: TModels;
+    procedure FillModels;
+    procedure FillVariables;
+    procedure SetDefaultTargets;
+    procedure DrugChanged(Sender: TObject);
+    procedure RunChanged(Sender: TObject);
+    procedure SettingChanged(Sender: TObject);
+    procedure ScrollChanged(Sender: TObject);
+    procedure StartClick(Sender: TObject);
+    procedure ResetClick(Sender: TObject);
+    procedure BolusClick(Sender: TObject);
+    procedure NewRun;
+    procedure ApplySettings;
+    procedure SetupPlots;
+    procedure PlotStep;
+    procedure ShowStatus;
+    procedure DrawBolus;
+    procedure DrawSymbols;
+    procedure DoSnapshot(Data: PtrInt);
+  public
+  end;
+
+var
+  fmMain: TfmMain;
+
+implementation
+
+{$R *.lfm}
+
+const
+  XSpan = 1800;       // the time axis starts at 30 minutes long
+  XInterval = 300;    // with a tick every 5
+
+// The smallest of 1, 2, 5 x 10^n that is not below x.
+function NiceCeil(x: Double): Double;
+var
+  p: Double;
+begin
+  if x <= 0 then begin result := 1; Exit; end;
+  p := Power(10, Floor(Log10(x)));
+  if x <= p then result := p
+  else if x <= 2 * p then result := 2 * p
+  else if x <= 5 * p then result := 5 * p
+  else result := 10 * p;
+end;
+
+// A typical effect-site target for each drug, in its compartment units
+// (mcg/ml for propofol, thiopentone, midazolam, ketamine and etomidate,
+// ng/ml for the opioids and dexmedetomidine): starting values only.
+function DefaultTarget(Drug: TDrugs): Double;
+begin
+  case Drug of
+    Propofol:        result := 3;
+    Fentanyl:        result := 2;
+    Alfentanil:      result := 100;
+    Remifentanil:    result := 4;
+    Thiopentone:     result := 10;
+    Midazolam:       result := 0.1;
+    Dexmedetomidine: result := 1;
+    Ketamine:        result := 1;
+    Etomidate:       result := 0.5;
+  else
+    result := 1;
+  end;
+end;
+
+function Opt(const Name, Default: string): string;
+var
+  i: Integer;
+  Key: string;
+begin
+  result := Default;
+  Key := '--' + Name + '=';
+  for i := 1 to ParamCount do
+    if Pos(Key, ParamStr(i)) = 1 then
+      result := Copy(ParamStr(i), Length(Key) + 1, MaxInt);
+end;
+
+{ TfmMain - building the left-hand panel }
+
+const
+  LeftX = 8;
+  EditX = 128;
+  EditW = 124;
+  RowH = 27;
+
+function TfmMain.AddLabel(const ACaption: string): TLabel;
+begin
+  result := TLabel.Create(Self);
+  result.Parent := pnlLeft;
+  result.SetBounds(LeftX, FNextY + 4, EditX - LeftX - 4, 17);
+  result.Caption := ACaption;
+end;
+
+procedure TfmMain.AddHeading(const ACaption: string);
+var
+  L: TLabel;
+begin
+  Inc(FNextY, 4);
+  L := TLabel.Create(Self);
+  L.Parent := pnlLeft;
+  L.SetBounds(LeftX, FNextY, 240, 17);
+  L.Caption := ACaption;
+  L.Font.Style := [fsBold];
+  Inc(FNextY, 21);
+end;
+
+function TfmMain.AddCombo(const ACaption: string; AOnChange: TNotifyEvent): TComboBox;
+begin
+  AddLabel(ACaption);
+  result := TComboBox.Create(Self);
+  result.Parent := pnlLeft;
+  result.SetBounds(EditX, FNextY, EditW, 23);
+  result.Style := csDropDownList;
+  result.OnChange := AOnChange;
+  Inc(FNextY, RowH);
+end;
+
+function TfmMain.AddSpin(const ACaption: string; AMin, AMax, AValue: Integer;
+  AOnChange: TNotifyEvent): TSpinEdit;
+begin
+  AddLabel(ACaption);
+  result := TSpinEdit.Create(Self);
+  result.Parent := pnlLeft;
+  result.SetBounds(EditX, FNextY, EditW, 23);
+  result.MinValue := AMin;
+  result.MaxValue := AMax;
+  result.Value := AValue;
+  result.OnChange := AOnChange;
+  Inc(FNextY, RowH);
+end;
+
+function TfmMain.AddFloat(const ACaption: string; AMin, AMax, AValue, AInc: Double;
+  ADecimals: Integer; AOnChange: TNotifyEvent): TFloatSpinEdit;
+begin
+  AddLabel(ACaption);
+  result := TFloatSpinEdit.Create(Self);
+  result.Parent := pnlLeft;
+  result.SetBounds(EditX, FNextY, EditW, 23);
+  result.DecimalPlaces := ADecimals;
+  result.Increment := AInc;
+  result.MinValue := AMin;
+  result.MaxValue := AMax;
+  result.Value := AValue;
+  result.OnChange := AOnChange;
+  Inc(FNextY, RowH);
+end;
+
+function TfmMain.AddButton(const ACaption: string; AOnClick: TNotifyEvent): TButton;
+begin
+  result := TButton.Create(Self);
+  result.Parent := pnlLeft;
+  result.Caption := ACaption;
+  result.OnClick := AOnClick;
+end;
+
+procedure TfmMain.FormCreate(Sender: TObject);
+var
+  d: TDrugs;
+
+  function NewPlot(AParent: TWinControl): TVMPlot2D;
+  begin
+    result := TVMPlot2D.Create(Self);
+    result.Parent := AParent;
+  end;
+
+begin
+  FSnapshot := Opt('snapshot', '');
+  if FSnapshot <> '' then FSeed := StrToIntDef(Opt('seed', '1'), 1)
+  else FSeed := StrToIntDef(Opt('seed', '0'), 0);
+
+  FUpdating := True;
+  FNextY := 6;
+  AddHeading('Drug and model');
+  cbDrug := AddCombo('Drug', @DrugChanged);
+  for d := Low(TDrugs) to High(TDrugs) do cbDrug.Items.Add(DrugNameStrings[d]);
+  cbDrug.ItemIndex := Max(0, cbDrug.Items.IndexOf(Opt('drug', 'Propofol')));
+  cbModel := AddCombo('Model', @RunChanged);
+
+  AddHeading('Patient');
+  seWeight := AddSpin('Weight (kg)', 30, 200, 75, @RunChanged);
+  fseHeight := AddFloat('Height (m)', 1.0, 2.2, 1.75, 0.01, 2, @RunChanged);
+  seAge := AddSpin('Age (years)', 16, 100, 35, @RunChanged);
+  cbSex := AddCombo('Sex', @RunChanged);
+  cbSex.Items.Add('Male');
+  cbSex.Items.Add('Female');
+  cbSex.ItemIndex := 0;
+
+  AddHeading('Controller');
+  cbVariable := AddCombo('Control', @RunChanged);
+  fseTarget1 := AddFloat('Target', 0, 10000, 50, 1, 2, @SettingChanged);
+  fseTarget2 := AddFloat('Second target', 0, 10000, 100, 1, 2, @SettingChanged);
+  fseSwitch := AddFloat('Switch every (min)', 0, 10000, 5000 * Pi / 60, 5, 1, @SettingChanged);
+  fseNoise := AddFloat('Noise SD', 0, 1000, 1, 0.1, 3, @SettingChanged);
+  fseMaxRate := AddFloat('Max rate (ml/h)', 0, 5000, 1200, 50, 0, @SettingChanged);
+  fsePole := AddFloat('Closed-loop pole', 0, 0.99, 0.7, 0.05, 2, @SettingChanged);
+
+  AddHeading('Run');
+  seSpeed := AddSpin('Cycles per tick', 1, 200, 1, nil);
+  cbScroll := AddCombo('Time axis', @ScrollChanged);
+  cbScroll.Items.Add('Whole record');
+  cbScroll.Items.Add('Page by page');
+  cbScroll.Items.Add('Sweep');
+  cbScroll.ItemIndex := EnsureRange(StrToIntDef(Opt('scroll', '0'), 0), 0, 2);
+  btnStart := AddButton('Start', @StartClick);
+  btnStart.SetBounds(LeftX, FNextY + 2, 118, 28);
+  btnReset := AddButton('Reset', @ResetClick);
+  btnReset.SetBounds(LeftX + 126, FNextY + 2, 118, 28);
+  Inc(FNextY, 36);
+  fseBolus := AddFloat('Bolus', 0, 100000, 210, 10, 1, nil);
+  btnBolus := AddButton('Bolus response', @BolusClick);
+  btnBolus.SetBounds(LeftX, FNextY + 2, 244, 28);
+  Inc(FNextY, 38);
+
+  Memo1 := TMemo.Create(Self);
+  Memo1.Parent := pnlLeft;
+  Memo1.SetBounds(LeftX, FNextY, 244, Max(120, pnlLeft.ClientHeight - FNextY - 8));
+  Memo1.Anchors := [akLeft, akTop, akRight, akBottom];
+  Memo1.ReadOnly := True;
+  Memo1.ScrollBars := ssAutoVertical;
+  Memo1.Font.Name := 'Consolas';
+  Memo1.Font.Size := 9;
+
+  FPatient := NewPlot(pnlPlots);
+  FPatient.Align := alTop;
+  FPump := NewPlot(pnlPlots);
+  FPump.Align := alClient;
+  FBolus := NewPlot(tsBolus);
+  FBolus.Align := alClient;
+  FSymbols := NewPlot(tsSymbols);
+  FSymbols.Align := alClient;
+  pnlPlotsResize(nil);
+
+  FillModels;
+  if cbModel.Items.IndexOf(Opt('model', '')) >= 0 then
+    cbModel.ItemIndex := cbModel.Items.IndexOf(Opt('model', ''));
+  FillVariables;
+  if SameText(Opt('var', ''), 'ce') then cbVariable.ItemIndex := cbVariable.Items.Count - 1;
+  SetDefaultTargets;
+  FUpdating := False;
+
+  pcMain.ActivePage := tsControl;
+  NewRun;
+  DrawSymbols;
+end;
+
+procedure TfmMain.FormDestroy(Sender: TObject);
+begin
+  Timer1.Enabled := False;
+  FSim.Free;
+end;
+
+procedure TfmMain.FormShow(Sender: TObject);
+begin
+  if FSnapshot <> '' then Application.QueueAsyncCall(@DoSnapshot, 0);
+end;
+
+procedure TfmMain.pnlPlotsResize(Sender: TObject);
+begin
+  if Assigned(FPatient) then FPatient.Height := (pnlPlots.ClientHeight * 3) div 5;
+end;
+
+{ choices }
+
+function TfmMain.SelectedDrug: TDrugs;
+begin
+  result := TDrugs(Max(0, cbDrug.ItemIndex));
+end;
+
+function TfmMain.SelectedModel: TModels;
+var
+  m: TModels;
+begin
+  result := Marsh;
+  for m := Low(TModels) to High(TModels) do
+    if (cbModel.ItemIndex >= 0) and
+       (ModelNameStrings[m] = cbModel.Items[cbModel.ItemIndex]) then result := m;
+end;
+
+procedure TfmMain.FillModels;
+var
+  m: TModels;
+begin
+  cbModel.Items.Clear;
+  for m := Low(TModels) to High(TModels) do
+    if m in ValidModelsFor(SelectedDrug) then cbModel.Items.Add(ModelNameStrings[m]);
+  // the original's choice for propofol; the only or first model otherwise
+  cbModel.ItemIndex := Max(0, cbModel.Items.IndexOf('Eleveld'));
+end;
+
+procedure TfmMain.FillVariables;
+begin
+  cbVariable.Items.Clear;
+  if SelectedDrug = Propofol then cbVariable.Items.Add('BIS');
+  cbVariable.Items.Add('Effect site');
+  cbVariable.ItemIndex := 0;
+end;
+
+// The original's set points for BIS; a typical effect-site target, held,
+// with a little noise, otherwise.
+procedure TfmMain.SetDefaultTargets;
+var
+  T: Double;
+begin
+  if (SelectedDrug = Propofol) and (cbVariable.ItemIndex = 0) then begin
+    fseTarget1.Value := 50;
+    fseTarget2.Value := 100;
+    fseSwitch.Value := 5000 * Pi / 60;
+    fseNoise.Value := 1;
+    fseBolus.Value := 210;
+    fseMaxRate.Value := 1200;
+  end else begin
+    T := DefaultTarget(SelectedDrug);
+    fseTarget1.Value := T;
+    fseTarget2.Value := T * 1.5;
+    fseSwitch.Value := 30;
+    fseNoise.Value := T * 0.01;
+    fseBolus.Value := 0;    // NewRun fills these in once the model is known
+    fseMaxRate.Value := 0;
+  end;
+end;
+
+procedure TfmMain.DrugChanged(Sender: TObject);
+begin
+  if FUpdating then Exit;
+  FUpdating := True;
+  try
+    FillModels;
+    FillVariables;
+    SetDefaultTargets;
+  finally
+    FUpdating := False;
+  end;
+  NewRun;
+end;
+
+procedure TfmMain.RunChanged(Sender: TObject);
+begin
+  if FUpdating then Exit;
+  if Sender = cbVariable then begin
+    FUpdating := True;
+    try
+      SetDefaultTargets;
+    finally
+      FUpdating := False;
+    end;
+  end;
+  NewRun;
+end;
+
+procedure TfmMain.SettingChanged(Sender: TObject);
+begin
+  if FUpdating then Exit;
+  ApplySettings;
+  ShowStatus;
+end;
+
+procedure TfmMain.ScrollChanged(Sender: TObject);
+var
+  Mode: TVMPlotScrollMode;
+begin
+  case cbScroll.ItemIndex of
+    1: Mode := psmFinite;
+    2: Mode := psmRepeat;
+  else
+    Mode := psmInfinite;
+  end;
+  FPatient.XScrollMode := Mode;
+  FPump.XScrollMode := Mode;
+end;
+
+procedure TfmMain.StartClick(Sender: TObject);
+begin
+  Timer1.Enabled := not Timer1.Enabled;
+  if Timer1.Enabled then btnStart.Caption := 'Stop' else btnStart.Caption := 'Start';
+end;
+
+procedure TfmMain.ResetClick(Sender: TObject);
+begin
+  NewRun;
+end;
+
+procedure TfmMain.BolusClick(Sender: TObject);
+begin
+  DrawBolus;
+  pcMain.ActivePage := tsBolus;
+end;
+
+{ the run }
+
+procedure TfmMain.ApplySettings;
+begin
+  if FSim = nil then Exit;
+  FSim.Target1 := fseTarget1.Value;
+  FSim.Target2 := fseTarget2.Value;
+  FSim.SwitchMinutes := fseSwitch.Value;
+  FSim.NoiseSD := fseNoise.Value;
+  FSim.MaxRate := fseMaxRate.Value;
+  FSim.Controller.Pole := fsePole.Value;
+end;
+
+// A new patient, model and controller from the controls, and empty charts.
+procedure TfmMain.NewRun;
+var
+  Variable: TControlledVar;
+  Sex: TSex;
+  Old: TPKPDSim;
+begin
+  Timer1.Enabled := False;
+  btnStart.Caption := 'Start';
+  if (SelectedDrug = Propofol) and (cbVariable.ItemIndex = 0) then Variable := cvBIS
+  else Variable := cvEffectSite;
+  if cbSex.ItemIndex = 1 then Sex := Female else Sex := Male;
+  Old := FSim;
+  try
+    FSim := TPKPDSim.Create(SelectedDrug, SelectedModel, seWeight.Value,
+      fseHeight.Value, seAge.Value, Sex, Variable, FSeed);
+  except
+    on E: Exception do begin
+      FSim := Old;
+      Memo1.Lines.Text := 'This combination cannot be modelled: ' + E.Message;
+      Exit;
+    end;
+  end;
+  Old.Free;
+  if fseBolus.Value = 0 then
+    // enough to take the plasma to three times the target at once
+    fseBolus.Value := 3 * fseTarget1.Value * FSim.Model.fModelParams.V1;
+  if fseMaxRate.Value = 0 then
+    // About three times what holds the higher target (ten times still let
+    // fentanyl reach five times its target in the first minutes). The original's 1200 ml/h is
+    // a propofol figure: for alfentanil at 500 mcg/ml it is 600 mg an hour,
+    // and one bad design before the estimates settle, held at that limit,
+    // put the effect site beyond recovery (7000 ng/ml for a target of 100).
+    fseMaxRate.Value := NiceCeil(3 * FSim.SteadyRate(Max(fseTarget1.Value, fseTarget2.Value)));
+  ApplySettings;
+  FSim.Reset;
+  SetupPlots;
+  ShowStatus;
+  DrawBolus;
+end;
+
+procedure TfmMain.SetupPlots;
+var
+  CMax: Double;
+begin
+  // --- Patient ---
+  FPatient.ClearSeries;
+  FPatient.Title := Format('%s (%s): %d kg, %.2f m, %d y, %s',
+    [FSim.Model.fModelParams.DrugName, FSim.Model.fModelParams.ModelName,
+     seWeight.Value, fseHeight.Value, seAge.Value, cbSex.Text]);
+  FPatient.XAxisTitle := 'Time (h:min)';
+  FPatient.XAxisFormat := pxfHM;
+  FPatient.SetXAxis(0, XSpan, XInterval);
+  FPatient.YAxisTitle := 'Concentration (' + FSim.ConcUnits + ')';
+  FPatient.LegendCorner := lcTopRight;
+  if FSim.Variable = cvBIS then begin
+    // the original's axes: concentrations 0 to 10 on the left, BIS on the
+    // right (0 to 200 there; 0 to 100 here, which is all a BIS can be)
+    FPatient.SetY1Axis(0, 10, 2);
+    FPatient.SetY2Axis(0, 100, 20);
+    FPatient.Y2AxisTitle := 'BIS';
+    FPatient.NewLine(plsSolid, 2.0, clBlue, pyaY1, 'Plasma');
+    FPatient.NewLine(plsSolid, 2.0, clRed, pyaY1, 'Effect site');
+    FPatient.NewLine(plsDash, 1.5, clGreen, pyaY2, 'Target BIS');
+    FPatient.NewLine(plsSolid, 1.0, clBlack, pyaY2, 'BIS (measured)');
+  end else begin
+    CMax := NiceCeil(2.5 * Max(fseTarget1.Value, fseTarget2.Value));
+    FPatient.SetY1Axis(0, CMax, CMax / 5);
+    FPatient.AutoY2Axis;
+    FPatient.Y2AxisTitle := '';
+    FPatient.NewLine(plsSolid, 2.0, clBlue, pyaY1, 'Plasma');
+    FPatient.NewLine(plsSolid, 2.0, clRed, pyaY1, 'Effect site');
+    FPatient.NewLine(plsDash, 1.5, clGreen, pyaY1, 'Target');
+    FPatient.NewLine(plsSolid, 1.0, clBlack, pyaY1, 'Effect site (measured)');
+  end;
+
+  // --- Pump ---
+  FPump.ClearSeries;
+  FPump.Title := '';
+  FPump.XAxisTitle := 'Time (h:min)';
+  FPump.XAxisFormat := pxfHM;
+  FPump.SetXAxis(0, XSpan, XInterval);
+  FPump.YAxisTitle := 'Infusion rate (ml/h)';
+  FPump.Y2AxisTitle := 'Total dose (' + FSim.DoseUnits + ')';
+  FPump.LegendCorner := lcTopLeft;
+  FPump.NewLine(plsSolid, 1.5, clPurple, pyaY1, 'Infusion rate');
+  FPump.NewLine(plsSolid, 2.0, clTeal, pyaY2, 'Total dose');
+  ScrollChanged(nil);
+end;
+
+// One point on each line for the cycle just run - the original's five
+// AddXY calls.
+procedure TfmMain.PlotStep;
+var
+  t: Double;
+begin
+  t := FSim.Time;
+  FPatient.NewPoint(t, FSim.Cp, 0);
+  FPatient.NewPoint(t, FSim.Ce, 1);
+  FPatient.NewPoint(t, FSim.SetPoint, 2);
+  FPatient.NewPoint(t, FSim.Measured, 3);
+  FPump.NewPoint(t, FSim.Infusion, 0);
+  FPump.NewPoint(t, FSim.TotalDose, 1);
+end;
+
+procedure TfmMain.Timer1Timer(Sender: TObject);
+var
+  i: Integer;
+begin
+  if FSim = nil then Exit;
+  for i := 1 to seSpeed.Value do begin
+    FSim.Step;
+    PlotStep;
+  end;
+  ShowStatus;
+end;
+
+procedure TfmMain.ShowStatus;
+var
+  L: TStrings;
+  i, Secs: Integer;
+begin
+  if FSim = nil then Exit;
+  L := Memo1.Lines;
+  L.BeginUpdate;
+  try
+    L.Clear;
+    Secs := Round(FSim.Time);
+    L.Add(Format('Time        %.2d:%.2d:%.2d', [Secs div 3600, (Secs div 60) mod 60, Secs mod 60]));
+    L.Add(Format('Set point   %.3g', [FSim.SetPoint]));
+    L.Add(Format('Measured    %.4g', [FSim.Measured]));
+    if FSim.Variable = cvBIS then
+      L.Add(Format('BIS         %.4g', [FSim.BIS]));
+    L.Add(Format('Plasma      %.4g %s', [FSim.Cp, FSim.ConcUnits]));
+    L.Add(Format('Effect site %.4g %s', [FSim.Ce, FSim.ConcUnits]));
+    L.Add(Format('Infusion    %.1f ml/h', [FSim.Infusion]));
+    L.Add(Format('Volume      %.1f ml', [FSim.VolumeGiven]));
+    L.Add(Format('Total dose  %.4g %s', [FSim.TotalDose, FSim.DoseUnits]));
+    L.Add(Format('Infusate    %.4g %s/ml', [FSim.Model.fModelParams.Concentration, FSim.DoseUnits]));
+    L.Add('');
+    L.Add('Estimator');
+    L.Add(Format('Model error %.3g', [FSim.Controller.Epsilon]));
+    if FSim.Controller.Tuned then L.Add('Tuned       yes') else L.Add('Tuned       no');
+    for i := 0 to Na - 1 do
+      L.Add(Format('a%d  %9.5f', [i + 1, -FSim.Controller.Theta[i]]));
+    for i := Na to NumParams - 1 do
+      L.Add(Format('b%d  %9.2e', [i - Na + 1, FSim.Controller.Theta[i]]));
+  finally
+    L.EndUpdate;
+  end;
+end;
+
+// The original's Execute button: the analytic response to a bolus.
+procedure TfmMain.DrawBolus;
+const
+  Minutes = 20;
+  Names: array[0..3] of string = ('Plasma', 'Compartment 2', 'Compartment 3', 'Effect site');
+  Colours: array[0..3] of TColor = (clBlue, clOlive, clGray, clRed);
+var
+  Res, T, B: TVMobj;
+  Rows: array[0..3] of TVMobj;
+  i, N: Integer;
+begin
+  if (FSim = nil) or (fseBolus.Value <= 0) then Exit;
+  // row 0 is the time (min); rows 1 to 4 the state C1, A2/V1, A3/V1, Ce
+  Res := FSim.Model.Analytic_initBolus_solve(fseBolus.Value, Minutes, T_Pump);
+  N := Res.Cols;
+  T := SubMatrix(Res, 0, 0, 1, N);
+  for i := 0 to 3 do Rows[i] := SubMatrix(Res, i + 1, 0, 1, N);
+
+  FBolus.ClearSeries;
+  FBolus.Title := Format('%s (%s): %.4g %s bolus',
+    [FSim.Model.fModelParams.DrugName, FSim.Model.fModelParams.ModelName,
+     fseBolus.Value, FSim.DoseUnits]);
+  FBolus.XAxisTitle := 'Time (min)';
+  FBolus.YAxisTitle := 'Amount / V1 (' + FSim.ConcUnits + ')';
+  FBolus.Y2AxisTitle := '';
+  for i := 0 to 4 do FBolus.Series[i].Axis := pyaY1;
+  FBolus.SetSeriesStyle(4, clBlack, 1.0, plsSolid, '');
+  for i := 0 to 3 do FBolus.SetSeriesStyle(i, Colours[i], 2.0, plsSolid, Names[i]);
+  FBolus.SetData(T, [Rows[0], Rows[1], Rows[2], Rows[3]]);
+  if FSim.Model.fDrug = Propofol then begin
+    B := TVMobj.Create(1, N);
+    for i := 0 to N - 1 do B[0, i] := FSim.Model.BIS(Rows[3][0, i]);
+    FBolus.Series[4].Axis := pyaY2;
+    FBolus.SetSeriesStyle(4, clBlack, 1.5, plsDash, 'BIS');
+    FBolus.SetY2Axis(0, 100, 20);
+    FBolus.Y2AxisTitle := 'BIS';
+    FBolus.SetSeriesData(4, T, B);
+  end else
+    FBolus.AutoY2Axis;
+end;
+
+// A made-up half hour of an anaesthetic record, to show the chart symbols
+// and the other TPolygraf features the simulation itself has no use for.
+procedure TfmMain.DrawSymbols;
+var
+  i, Line: Integer;
+  t, Sys, Dia: Double;
+begin
+  FSymbols.ClearSeries;
+  FSymbols.ClearPressures;
+  FSymbols.Title := 'Chart symbols: an invented anaesthetic record';
+  FSymbols.XAxisTitle := 'Time (h:min)';
+  FSymbols.XAxisFormat := pxfHM;
+  FSymbols.SetXAxis(-300, 1800, 300);
+  FSymbols.SetY1Axis(-20, 200, 20);
+  FSymbols.YAxisTitle := 'Pressure (mmHg), pulse (/min)';
+  FSymbols.SetY2Axis(0, 10, 2);
+  FSymbols.Y2AxisTitle := 'End-tidal sevoflurane (%)';
+  FSymbols.ZeroXAxis := True;      // the time axis on the 0 mmHg line
+  FSymbols.LegendCorner := lcTopLeft;
+  Line := FSymbols.NewLine(plsSolid, 2.0, clPurple, pyaY2, 'Sevoflurane');
+  for i := 0 to 6 do begin
+    t := i * 300;
+    Sys := 135 - 35 * (1 - Exp(-i / 1.5)) + 6 * Sin(i * 2.1);
+    Dia := 82 - 22 * (1 - Exp(-i / 1.5)) + 4 * Sin(i * 1.7);
+    FSymbols.PlotPressure(t, Sys, ppkSystolic);
+    FSymbols.PlotPressure(t, Dia, ppkDiastolic);
+    FSymbols.PlotPressure(t, Dia + (Sys - Dia) / 3, ppkMean);
+    FSymbols.PlotPressure(t, 78 - 14 * (1 - Exp(-i / 2)), ppkPulse);
+    FSymbols.PlotPressure(t, 8 + Sin(i), ppkCVP, i = 0);
+    FSymbols.NewPoint(t, 2.2 * (1 - Exp(-i / 1.2)), Line);
+  end;
+end;
+
+// --snapshot: the run all at once, each chart to a PNG, then out.
+procedure TfmMain.DoSnapshot(Data: PtrInt);
+var
+  i, Steps: Integer;
+  OK: Boolean;
+begin
+  Steps := Round(StrToFloatDef(Opt('minutes', '120'), 120) * 60 / T_Pump);
+  for i := 1 to Steps do begin
+    FSim.Step;
+    PlotStep;
+  end;
+  ShowStatus;
+  Application.ProcessMessages;
+  OK := FPatient.SaveToPNG(FSnapshot + '_patient.png');
+  OK := FPump.SaveToPNG(FSnapshot + '_pump.png') and OK;
+  pcMain.ActivePage := tsBolus;       // a GL control has no context until shown
+  Application.ProcessMessages;
+  OK := FBolus.SaveToPNG(FSnapshot + '_bolus.png') and OK;
+  pcMain.ActivePage := tsSymbols;
+  Application.ProcessMessages;
+  OK := FSymbols.SaveToPNG(FSnapshot + '_symbols.png') and OK;
+  try
+    Memo1.Lines.SaveToFile(FSnapshot + '.txt');
+    WriteLn(Memo1.Lines.Text);
+    if not OK then WriteLn('A chart could not be saved');
+  except
+    // no standard output in a GUI-subsystem build
+  end;
+  Application.Terminate;
+end;
+
+end.

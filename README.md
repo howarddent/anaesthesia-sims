@@ -14,6 +14,7 @@ library.
 | Project | What it does |
 |---|---|
 | `Anaesthetics/PK-PD_FPC` | Pharmacokinetic/pharmacodynamic simulator: plasma and effect-site concentrations of propofol, remifentanil and seven other agents under various infusion regimens (three-compartment model), with FPCUnit tests. `Anaesthetics/PK-PD` is the original Delphi/MtxVec version. |
+| `Anaesthetics/PKPD_RLS` | A self-tuning controller (recursive least squares, pole placement) running an infusion pump to hold the BIS or the effect-site concentration in the PK-PD model patient, for any of its nine drugs, drawn as it runs on a polygraph chart. The newVM port of the Delphi/MtxVec program PD_PK_Demo. |
 | `demos/JetVent` | Jet-ventilation cannula calculator: six cannulae, bench measurements against a Darcy-Weisbach/Crane flow model, Mach number and exit state. |
 | `demos/JetFlow` | Jet-flow calculator built on JetVent's model: flow, choking, the lowest temperature and pressure in the jet, thrust and tracheal stall pressure. |
 | `demos/O2Entrainment` | Delivered O2 % against the entrainment ratio, with Venturi valve ratings. |

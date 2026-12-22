@@ -18,6 +18,8 @@ demos/*/*.dll
 
 Anaesthetics/PK-PD_FPC/PK-PD
 Anaesthetics/PK-PD_FPC/PKPDtest
+Anaesthetics/PKPD_RLS/PKPD_RLS
+Anaesthetics/PKPD_RLS/pkpdrlsrun
 
 FEM4/Examples/*/[A-Za-z0-9]*
 !FEM4/Examples/*/*.*
