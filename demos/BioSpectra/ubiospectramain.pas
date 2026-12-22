@@ -333,7 +333,7 @@ uses
   StdCtrls, ComCtrls, Spin,
   {$IFDEF WINDOWS} MMSystem, {$ENDIF}
   {$IFDEF UNIX} Process, {$ENDIF}
-  newVM, newVMComplex, uVMPlot2D, uVMPlot3D;
+  newVM, newVMComplex, newVMvml, uVMPlot2D, uVMPlot3D;
 
 const
   // the band SEF95 is taken over - the same 0.5-30 Hz as the anaesthesia
@@ -2828,13 +2828,9 @@ begin
          ShortLbl[1] := Format('Clean x %g', [G]);
        end;
     2: begin
-         // a symmetric soft clipper with small-signal gain G; newVM has no
-         // elementwise tanh, so a loop
-         N := FGtrClean.Cols;
-         FGtrSig[1] := TVMobj.Create(1, N);
-         SP := FGtrClean.DataPtr;
-         DP := FGtrSig[1].DataPtr;
-         for i := 0 to N - 1 do DP[i] := Tanh(G * SP[i]);
+         // a symmetric soft clipper with small-signal gain G (newVMvml's
+         // elementwise Tanh)
+         FGtrSig[1] := Tanh(G * FGtrClean);
          Lbl[1] := Format('tanh(%g x clean) (simulated)', [G]);
          ShortLbl[1] := Format('tanh(%g x)', [G]);
        end;
