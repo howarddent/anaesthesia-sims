@@ -133,6 +133,7 @@ type
     FNT: Integer;
     FBaseQ, FBaseR, FBaseC, FBaseP, FBaseF: Integer;
     FFac: TPardisoFactor;
+    FA: TVMSparseMtx;                  { the Newton matrix: built with FFac, refilled after }
     FMode: TCavityMode;
     FVolFn: TVolTarget;
     FRp, FDvdp: Double;
@@ -1218,6 +1219,9 @@ var
   rowCols: array of array of Integer;
   rowLen, rowOff, loc: array of Integer;
   seen: array of Boolean;
+  rowNew: array of array of Integer;
+  ord, sorted: array of Integer;
+  len, j, t: Integer;
 
   procedure Put(rr, cc: Integer; Fixable: Boolean);
   begin
@@ -1293,6 +1297,38 @@ begin
     end;
     loc[m] := k;
   end;
+  { Sort each row's columns, once, and move loc with them, so FUI/FUJ/FUV
+    are in CSR order. TripletsToSparse insertion-sorts every row at every
+    Newton iteration; on columns in first-touched order that was
+    O(row length^2) a row - rows of a few hundred at order 2 - and most of
+    each beat (11 of 19.8 s on the mac). Already sorted, it is one pass. }
+  SetLength(rowNew, NDof);
+  for r := 0 to NDof - 1 do
+  begin
+    len := rowLen[r];
+    SetLength(ord, len);
+    for i := 0 to len - 1 do ord[i] := i;
+    for i := 1 to len - 1 do
+    begin
+      t := ord[i];
+      j := i - 1;
+      while (j >= 0) and (rowCols[r][ord[j]] > rowCols[r][t]) do
+      begin
+        ord[j + 1] := ord[j];
+        Dec(j);
+      end;
+      ord[j + 1] := t;
+    end;
+    SetLength(rowNew[r], len);
+    SetLength(sorted, len);
+    for i := 0 to len - 1 do
+    begin
+      rowNew[r][ord[i]] := i;
+      sorted[i] := rowCols[r][ord[i]];
+    end;
+    for i := 0 to len - 1 do rowCols[r][i] := sorted[i];
+  end;
+  for m := 0 to tot - 1 do loc[m] := rowNew[TI[m]][loc[m]];
   rowOff[0] := 0;
   for i := 0 to NDof - 1 do rowOff[i + 1] := rowOff[i] + rowLen[i];
   FNT := rowOff[NDof];
@@ -1441,7 +1477,6 @@ const
 var
   it, i, P: Integer;
   nrm, fref, rp, step, big, n0: Double;
-  A: TVMSparseMtx;
   B, D: TVMobj;
   dU, U0: array of Double;
   p0: Double;
@@ -1510,15 +1545,27 @@ begin
       Result := True;
       Exit;
     end;
+    { The matrix structure is built once, with the factorisation (BuildPattern
+      frees FFac when the pattern changes); after that only the values are
+      replaced. FUV is in FA's storage order because BuildPattern sorts each
+      row's columns - checked here when FA is built. }
     tk := Now;
-    A := TripletsToSparse(NDof, NDof, FUI, FUJ, FUV);
+    if FFac = nil then
+    begin
+      FA := TripletsToSparse(NDof, NDof, FUI, FUJ, FUV);
+      Assert(FA.NonZeros = FNT, 'TLVModel: duplicate entries in the pattern');
+      for i := 0 to FNT - 1 do
+        Assert(FA.ColIndData[i] = FUJ[i], 'TLVModel: pattern not in CSR order');
+    end
+    else
+      SetSparseValues(FA, FUV);
     TimeSparse := TimeSparse + (Now - tk) * 86400;
     for i := 0 to NDof - 1 do B.DataPtr[i] := -FR[i];
     tk := Now;
     if FFac = nil then
-      FFac := TPardisoFactor.Create(A, MType)
+      FFac := TPardisoFactor.Create(FA, MType)
     else
-      FFac.Refactor(A);
+      FFac.Refactor(FA);
     D := FFac.Solve(B);
     TimeSolve := TimeSolve + (Now - tk) * 86400;
     big := 0;

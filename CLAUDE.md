@@ -1062,6 +1062,21 @@ circulation. Each unit's header has the equations.
     --profile`, 2026-11-25). The 19-35 s range recorded here is from
     before that fix and was never attributed to a machine; the P620's
     MKL build reused the analysis all along, so it is unaffected.
+    (Those figures are the old mesh, order 1, 644 nodes.)
+  - **The matrix structure is built once** (2026-12-25). On the order-2
+    default (805 nodes) a beat was 19.8 s on the mac, 11.1 s of it in
+    `TripletsToSparse`, called at every Newton iteration: it
+    insertion-sorts each row, and `BuildPattern` left a row's columns in
+    first-touched order, so that was O(row length^2) a row on rows of a
+    few hundred. `BuildPattern` now sorts each row's columns once (and
+    `FMap` with them), so `FUI/FUJ/FUV` are in CSR order: 2.7 s. Then the
+    matrix (`FA`) is built with the factorisation and only refilled after,
+    with newVM's `SetSparseValues` (a check when it is built confirms
+    `FUV` is in its storage order; `BuildPattern` frees `FFac`, so a new
+    pattern rebuilds it): 0.2 s. `lvrun --profile`, 8 beats: 8.4-8.6 s a
+    beat (assembly 4.2, PARDISO 4.2), 70 s against 160 s, every result
+    line identical; `--arteries` one beat 11.4 -> 8.4 s, identical;
+    `lvcheck` passes, also with assertions on.
 - `uLVCirc.pas` (`TLVCirc`): pulmonary venous pressure and resistance, a
   left atrium (elastance with a sin^2 atrial systole), Mynard 2012
   valves (Bernoulli loss, inertance, an opening state; Mynard & Smolich
