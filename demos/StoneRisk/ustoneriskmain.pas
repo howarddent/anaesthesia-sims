@@ -26,6 +26,14 @@ unit ustoneriskmain;
      death - above a memo with the breakdown. A second tab lists the
      evidence and the assumptions.
 
+     DemoNotice ("DEMO APP ONLY - NOT FOR CLINICAL USE") is shown four
+     ways, so no view of the program lacks it: a red banner across the top
+     and bottom of the window (above and below every other control), the
+     window's title, a label in the middle of each plot (a plain label
+     would be hidden on macOS: native and OpenGL views draw over sibling
+     LCL graphics), and the first line of the report and the evidence tab,
+     so it goes with any text copied out.
+
      --snapshot=<prefix> saves <prefix>_sepsis.png, <prefix>_death.png and
      <prefix>_window.bmp, prints the memo and exits. --preset=<0..3>
      chooses an example patient first.
@@ -63,6 +71,7 @@ type
     ckHF, ckStroke, ckCKD, ckObstructed: TCheckBox;
     lblBMI: TLabel;
     procedure AddHeading(const ACaption: string);
+    procedure AddBanner(AAlign: TAlign);
     function AddCombo(const ACaption: string; const AItems: array of string;
       ADefault: Integer): TComboBox;
     function AddSpin(const ACaption: string; AMin, AMax, AValue: Integer): TSpinEdit;
@@ -93,6 +102,8 @@ const
   RowPitch = 31;
   ColourLeave = TColor($002020D0);     // red
   ColourOperate = TColor($00C06000);   // blue
+  DemoNotice = 'DEMO APP ONLY - NOT FOR CLINICAL USE';
+  ColourNotice = TColor($004040E0);    // the plot watermark: a lighter red
 
 { A probability as a percentage with sensible digits, and as 1 in N. }
 function Pct(P: Double): string;
@@ -116,6 +127,24 @@ begin
 end;
 
 { TForm1 }
+
+procedure TForm1.AddBanner(AAlign: TAlign);
+{ A red strip carrying DemoNotice, across the whole window (see the header). }
+var
+  B: TPanel;
+begin
+  B := TPanel.Create(Self);
+  B.Parent := Self;
+  B.Align := AAlign;
+  B.Height := 34;
+  B.BevelOuter := bvNone;
+  B.ParentBackground := False;
+  B.Color := clRed;
+  B.Font.Color := clWhite;
+  B.Font.Style := [fsBold];
+  B.Font.Size := 16;
+  B.Caption := DemoNotice;
+end;
 
 procedure TForm1.AddHeading(const ACaption: string);
 var
@@ -187,6 +216,10 @@ var
   Preset: Integer;
 begin
   FReady := False;
+
+  Caption := DemoNotice + ' - ' + Caption;
+  AddBanner(alTop);
+  AddBanner(alBottom);
 
   FInputs := TScrollBox.Create(Self);
   FInputs.Parent := Self;
@@ -275,6 +308,8 @@ begin
   FEvidence.ScrollBars := ssAutoBoth;
   FEvidence.WordWrap := False;
   FEvidence.Font.Name := 'Monospace';
+  FEvidence.Lines.Add(DemoNotice);
+  FEvidence.Lines.Add('');
   for i := 0 to High(EvidenceText) do
     FEvidence.Lines.Add(EvidenceText[i]);
 
@@ -443,6 +478,13 @@ begin
   APlot.XAxisTitle := 'years from now';
   APlot.LegendCorner := lcBottomRight;
   APlot.SetData(X, [YL, YO]);
+  { the notice in the middle of the plot (see the header) }
+  T := 0;
+  for i := 0 to N - 1 do
+    T := Max(T, Max(YL[0, i], YO[0, i]));
+  if T <= 0 then T := 1;
+  APlot.ClearLabels;
+  APlot.AddLabel(Inp.HorizonYears / 2, 0.55 * T, DemoNotice, ColourNotice, plaCentre);
   if (not IsNan(BreakEven)) and (BreakEven < Inp.HorizonYears) then
     APlot.AddXMarker(BreakEven, clGreen, Format('equal at %.1f y', [BreakEven]));
 end;
@@ -480,6 +522,7 @@ begin
   L.BeginUpdate;
   try
     L.Clear;
+    L.Add(DemoNotice);
     L.Add('NOT A VALIDATED CLINICAL TOOL: published figures and assumed values (see the second tab).');
     L.Add('');
     L.Add(Format('OVER %d YEARS%29s%12s', [Round(Inp.HorizonYears), 'leave it', 'operate']));
