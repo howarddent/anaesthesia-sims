@@ -212,6 +212,27 @@ unit uPKPDSim;
       patient overshoot under BIS control (effect site to 10-16 mcg/ml
       in 3 of 16 runs at 120 kg). The figures for the other drugs
       earlier in this header were measured with the old limits.
+    - Common-factor cancellation in the pole placement law
+      (TRLSController.CancelTolerance) was added in the expectation that
+      near-singular designs were behind the Schneider BIS runs that lose
+      the set point. They are not. BIS to 50, 32 seeds of 4 hours, mean
+      error with tolerance 0 (off), 0.03 and 0.1: Schneider from the
+      guess 2.56, 2.58, 2.41; Schneider from the model 6.50, 6.45, 6.08;
+      Marsh 1.67, 1.69, 1.69; Paedfusor 1.22, 1.19, 1.23; Eleveld (pole
+      placement) from the model 1.16 throughout, from the guess 1.12,
+      1.09, 1.08. A pair is cancelled in well under a tenth of the
+      designs at these tolerances, and for BIS it changes nothing that
+      matters. Effect-site control from the guess (8 seeds, error as a
+      percentage of the target, tolerance 0 and 0.1) is a little better
+      or the same with it: Paedfusor 10.5 and 8.9, thiopentone 9.0 and
+      7.8, alfentanil 7.7 and 7.0, fentanyl 9.8 and 9.3, Eleveld 8.1 and
+      7.6, ketamine 4.2 and 3.7, the rest unchanged.
+      What goes wrong with Schneider from the model is different: in the
+      worst run the pump gave 53 mg and then stayed off for over two
+      hours with the BIS at 93 - the estimate, not the design, at fault -
+      and the rest sit 2 to 5 BIS units off for want of integral action.
+      The predictive law has neither trouble (0.85). The tolerance is
+      left at 0.
     - The Eleveld model's "with opioids" covariate is TM3Comp's Opiates
       argument, passed on by Create here.
     - The set point is Target1 for the first SwitchMinutes, Target2 for the

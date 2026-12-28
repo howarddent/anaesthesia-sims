@@ -71,6 +71,17 @@ unit uRLSControl;
       regressor and the law both move up one, and design and loop agree.
       What it does to the tracking, drug by drug, is in uPKPDSim.pas.
 
+    - CancelTolerance is new, pole placement only, and off (0) unless
+      asked for. The pole-placement equations are singular when A and B
+      have a common factor and badly conditioned when they nearly have;
+      the original, and this port until now, only noticed afterwards (the
+      pivot test) and kept the previous design. B here has one zero, so
+      there can be one common factor at most: with a tolerance set, a real
+      root of A within it of B's zero, and inside the unit circle, is
+      divided out of A and the zero dropped from B before the design, the
+      controller being designed for what is left. An unstable common
+      factor is never cancelled. What it did to the tracking is in
+      uPKPDSim.pas.
     - The predictive law (Law = clPredictive) is new. It was asked for as
       "GPP", Lelic and Zarrop's generalized pole placement (Int. J.
       Control 46, 1987), but that paper was not to hand and this is NOT a
@@ -160,6 +171,7 @@ type
     FPredReady: Boolean;
     FGoodTheta: array[0..NumParams - 1] of Double;
     FHaveGood: Boolean;
+    FCancelCount: Integer;
     FY, FU, FR, FE: TStore;
     FTheta, FX, FL, FD: TVMobj;   // NumParams x 1
     FUMat: TVMobj;                // NumParams x NumParams, strictly upper
@@ -175,6 +187,7 @@ type
     procedure RandWalk;
     function GetTheta(i: Integer): Double;
     function UShift: Integer;
+    function CancelCommonFactor(var A, B: TQPoly): Boolean;
     procedure PredFilterUpdate;
     function PredictiveOutput: Double;
     procedure PredPolys(out c: array of Double; out nc: Integer);
@@ -189,6 +202,11 @@ type
     // at each design to one less than the order of the closed loop, the
     // most the pole-placement equations as arranged here can take.
     PoleCount: Integer;
+    // Not in the original: pole placement only. When B's zero lies within
+    // CancelTolerance of a real root of A inside the unit circle, the pair
+    // is taken out of both before the design (see the header). 0 (the
+    // default) never cancels.
+    CancelTolerance: Double;
     // The predictive law's settings (see the header)
     Law: TControlLaw;          // clPolePlacement
     Horizon: Integer;          // N2, samples ahead the cost runs to (12)
@@ -223,6 +241,8 @@ type
     property Trace: Double read FTrace;              // sum of D
     property Theta[i: Integer]: Double read GetTheta;
     property NumSamples: Integer read FNumSamples;
+    // designs so far in which a common factor was cancelled
+    property CancelCount: Integer read FCancelCount;
   end;
 
 implementation
@@ -315,6 +335,7 @@ begin
   DeadZone := 200;
   Pole := 0.7;
   PoleCount := 1;
+  CancelTolerance := 0;
   Law := clPolePlacement;
   Horizon := 12;
   ControlHorizon := 1;
@@ -352,6 +373,48 @@ begin
   FTuned := False; FSolved := False;
   FPredReady := False;
   FHaveGood := False;
+  FCancelCount := 0;
+end;
+
+// B = b1 q^-1 + b2 q^-2 has one zero, z0 = -b2/b1. If A has a real root r
+// within CancelTolerance of it and inside the unit circle, divides
+// (1 - r q^-1) out of A and the zero out of B (B becomes b1 q^-1: the pair
+// is replaced by 1, its value away from zero frequency) and returns True.
+function TRLSController.CancelCommonFactor(var A, B: TQPoly): Boolean;
+var
+  z0, r, p, dp, step: Double;
+  i, n, it: Integer;
+  Reduced: TQPoly;
+begin
+  result := False;
+  n := A.Deg;
+  if (CancelTolerance <= 0) or (B.Deg <> 2) or (n < 2) or (B.C[0, 1] = 0) then Exit;
+  z0 := -B.C[0, 2] / B.C[0, 1];
+  // Newton from z0 on p(z) = z^n A(1/z) = sum A[i] z^(n-i)
+  r := z0;
+  for it := 1 to 30 do begin
+    p := 0; dp := 0;
+    for i := 0 to n do begin
+      dp := dp * r + p;
+      p := p * r + A.C[0, i];
+    end;
+    if dp = 0 then Exit;
+    step := p / dp;
+    r := r - step;
+    if Abs(r - z0) > CancelTolerance then Exit;   // no root that near
+    if Abs(step) < 1e-12 then Break;
+  end;
+  if Abs(step) >= 1e-12 then Exit;
+  if Abs(r) >= 1 then Exit;       // an unstable pair must not be cancelled
+  Reduced := PolyNull;
+  Reduced.Deg := n - 1;
+  Reduced.C[0, 0] := 1;
+  for i := 1 to n - 1 do Reduced.C[0, i] := A.C[0, i] + r * Reduced.C[0, i - 1];
+  A := Reduced;
+  B.C[0, 2] := 0;
+  B.Deg := 1;
+  Inc(FCancelCount);
+  result := True;
 end;
 
 // The predictive law's filter polynomial (1 - Pole q^-1)^PoleCount, at
@@ -675,6 +738,7 @@ begin
     Exit;
   end;
   AssignPolys(A, B, C);
+  CancelCommonFactor(A, B);
   T1 := PolyNull;
   T1.Deg := 1;
   T1.C[0, 0] := 1;

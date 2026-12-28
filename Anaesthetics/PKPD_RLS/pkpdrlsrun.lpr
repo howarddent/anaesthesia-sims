@@ -26,7 +26,7 @@ program pkpdrlsrun;
         [--height=1.75] [--age=35] [--sex=M] [--var=bis|ce] [--target=50]
         [--target2=100] [--switch=261.8] [--noise=1] [--maxrate=]
         [--lambda=0.999] [--pole=0.7] [--poles=1] [--start=model|original]
-        [--opioids=0|1] [--priorgain=1] [--law=pp|gpp] [--horizon=12] [--nu=1] [--moveweight=0.03]
+        [--opioids=0|1] [--priorgain=1] [--cancel=0] [--law=pp|gpp] [--horizon=12] [--nu=1] [--moveweight=0.03]
         [--minutes=120] [--every=5] [--seed=1]
     --lambda is the estimator's forgetting factor, --pole the closed-loop
     pole and --poles how many closed-loop poles are put there (the rest are
@@ -117,6 +117,7 @@ begin
     if SameText(Opt('law', ''), 'gpp') then Sim.Controller.Law := clPredictive
     else if SameText(Opt('law', ''), 'pp') then Sim.Controller.Law := clPolePlacement;
     Sim.PriorGainFactor := OptF('priorgain', 1);
+    Sim.Controller.CancelTolerance := OptF('cancel', 0);
     Sim.Controller.Horizon := Round(OptF('horizon', Sim.Controller.Horizon));
     Sim.Controller.ControlHorizon := Round(OptF('nu', Sim.Controller.ControlHorizon));
     Sim.Controller.ControlWeight := OptF('moveweight', Sim.Controller.ControlWeight);
@@ -151,6 +152,9 @@ begin
           [Sim.Time / 60, Sim.SetPoint, Sim.Measured, Sim.TrueValue, Sim.Cp, Sim.Ce,
            Sim.Infusion, Sim.TotalDose, BoolToStr(Sim.Controller.Tuned, 'yes', 'no')]));
     end;
+    if Sim.Controller.CancelTolerance > 0 then
+      WriteLn(Format('common factor cancelled in %d of %d designs',
+        [Sim.Controller.CancelCount, Sim.Controller.NumSamples]));
     Write('theta:');
     for i := 0 to NumParams - 1 do Write(Format(' %.6g', [Sim.Controller.Theta[i]]));
     WriteLn;
