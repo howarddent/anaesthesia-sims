@@ -1,10 +1,10 @@
 object fmMain: TfmMain
   Left = 160
-  Height = 860
-  Top = 80
+  Height = 1010
+  Top = 20
   Width = 1320
   Caption = 'PK/PD model under self-tuning (RLS pole placement) control (newVM) - Dr H Dent'
-  ClientHeight = 860
+  ClientHeight = 1010
   ClientWidth = 1320
   Position = poScreenCenter
   LCLVersion = '4.99.0.0'

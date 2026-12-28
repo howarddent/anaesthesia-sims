@@ -111,9 +111,18 @@ Type
    function read_Ce50:double;
   Public
     FHeight, fWeight, fIBW,fBMI, fAdj_BW : Double;
+    fAgeYears : Double;   // the age the Eleveld model was built with
+    fOpiates : Boolean;   // and whether with opioids
     fAge : Tage;
     fSex : TSex;
-    Constructor Create(Drug: TDrugs; Model:Tmodels;Actual_Weight:Integer;Height:double;Age:TAge;Sex:TSex);
+    // AgeYears, when given, is the age as a fraction of a year for the
+    // Eleveld model (0 = term neonate, 0.5 = six months); Age, in whole
+    // years, serves the other models and the Eleveld one when it is not.
+    // Opiates is the Eleveld model's "with opioids" covariate (clearance
+    // and V3 fall with age when an opioid is given alongside); the other
+    // models ignore it.
+    Constructor Create(Drug: TDrugs; Model:Tmodels;Actual_Weight:Double;Height:double;Age:TAge;Sex:TSex;
+      AgeYears: Double = -1; Opiates: Boolean = False);
     function Analytic_initBolus_solve(Bolus : Double; totalTime,Interval:Double): TVMobj;
     function RK4_init_bolus_solve(Bolus, totalTime, Interval: Double): TVMobj;
     function RK45_init_bolus_solve(Bolus, totalTime, Interval: Double): TVMobj;
@@ -753,12 +762,16 @@ begin
 end;
 
 
-constructor TM3Comp.Create(Drug: TDrugs; Model: Tmodels; Actual_Weight:integer; Height:Double;
-  Age: TAge; Sex: TSex);
+constructor TM3Comp.Create(Drug: TDrugs; Model: Tmodels; Actual_Weight:Double; Height:Double;
+  Age: TAge; Sex: TSex; AgeYears: Double = -1; Opiates: Boolean = False);
 var
+  AgeD : Double;
   EigValsZ, EigVecsZ : TVMobjZ;
   Ones4R : TVMobj;
 begin
+   if AgeYears >= 0 then AgeD := AgeYears else AgeD := Age;
+   fAgeYears := AgeD;
+   fOpiates := Opiates;
    fDrug := Drug;
    fmodel := Model;
    fWeight := Actual_weight;
@@ -850,11 +863,11 @@ begin
              Plasma_units:='mg/ml';
              Compartment_Units:= 'mcg/ml';
              V1 :=calc_v1_art(Actual_weight);
-             V2 :=calc_v2(age,Actual_weight);
-             V3 :=calc_v3(age,sex,Actual_weight,Height,False);
-             Cl1 := calc_Cl(age,sex,age*52+40,Actual_weight,False);
-             Cl2 := calc_q2_art(age,Actual_weight);
-             Cl3 := calc_q3(age,sex,Actual_weight,Height,false);
+             V2 :=calc_v2(AgeD,Actual_weight);
+             V3 :=calc_v3(AgeD,sex,Actual_weight,Height,Opiates);
+             Cl1 := calc_Cl(AgeD,sex,AgeD*52+40,Actual_weight,Opiates);
+             Cl2 := calc_q2_art(AgeD,Actual_weight);
+             Cl3 := calc_q3(AgeD,sex,Actual_weight,Height,Opiates);
              k10 := cl1 / V1;
              k12 := cl2 / V1;
              k13:=cl3 / V1;
@@ -1167,7 +1180,7 @@ begin
                                           k13,   0,-k31,   0,
                                           ke0,   0,   0,-ke0]);
 
-       Ce50 := calc_Ce50(age);
+       Ce50 := calc_Ce50(AgeD);
 // Compute eigenvalues and eigenvectors of matrix for analytic solution.
 // EigDecompose (newVMComplex.pas) always returns complex results (a real
 // nonsymmetric matrix can have complex eigenvalues in general); this

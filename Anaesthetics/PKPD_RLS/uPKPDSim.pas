@@ -58,9 +58,162 @@ unit uPKPDSim;
       the pump stays off and there is nothing to correct the estimate. In
       12 runs of propofol to 3 mcg/ml (noise SD 0 to 0.1, three seeds
       each) 8 stuck like that; with the safeguard none does. BIS control
-      leaves it at 0, as the original: it starts at a BIS of 93, well away
-      from zero, and there the safeguard (tried as -1 over 8 seeds of 4
-      hours) made the tracking worse in 5 and better in 2.
+      sets it to -1 (more drug, less BIS). With the original's timing it
+      was left at 0, the safeguard having made the tracking worse there;
+      with the timing corrected (next note) it is needed.
+    - The controller's timing is corrected (TRLSController.AlignedTiming,
+      on for every drug and model: see uRLSControl.pas for what was a
+      sample out). Starting from the original's guess, 16 noise seeds, 4
+      hours, propofol (Eleveld) to a BIS of 50, mean |error| from 10
+      minutes on: 1.74 with the original's timing; 10.0 with the timing
+      corrected and GainSign 0; 1.32 with it corrected and GainSign -1,
+      which is what runs now. Marsh 1.33 before and 1.23 now, Paedfusor
+      2.90 and 1.56. Schneider is worse: 0.92 before, 4.43 now, two of
+      the 16 runs losing the set point for a long stretch (errors of 26
+      and 13). Effect-site control from the guess, each drug to its
+      typical target and 1.5 times it in turn every 30 minutes, 8 seeds,
+      error as a percentage of the target, before and now: fentanyl 132
+      and 35, ketamine 13 and 7, Hannivoort's dexmedetomidine 10.5 and
+      5.9, Paedfusor 17 and 14, Marsh 12 and 10.5, the rest within one
+      or two points either way - except propofol (Eleveld), 12.7 and 32,
+      which is why that one starts from the model (7.2).
+    - StartFromModel (the default for propofol with the Eleveld model, and
+      a choice for the rest) starts the estimator from the patient's own
+      model rather than the original's fixed guess. ModelTheta works the
+      vector out from the model TM3Comp built from the weight, height, age
+      and sex. Sampled every T_Pump with the rate held, the four-state
+      model is exactly
+         A(q^-1) Ce(t) = (b1 q^-1 + b2 q^-2 + b3 q^-3 + b4 q^-4) u(t)
+      with A's four roots at exp(eigenvalue * T_Pump) and b from the pulse
+      response c X^(j-1) W e1. That is more than the controller's six
+      parameters hold, and its numerator is awkward: one zero near -1 (the
+      "sampling zero" of a system two integrations deep) and two just
+      inside +1 that almost cancel the two slow poles - the peripheral
+      compartments. So each slow zero is cancelled against the pole
+      nearest it, which leaves the two fast poles p1, p2 (central
+      compartment and effect site) and the sampling zero:
+         theta = (p1+p2, -p1.p2, 0, 0, s.b1, -s.b1.z)
+      s is 1 for effect-site control; for BIS it is the slope of the
+      chord of the BIS curve from rest to Target1, (BIS(Ce) - BIS(0))/Ce
+      at the Ce that gives the target, so the vector depends on Target1
+      as it stands at Reset. Tried first, and rejected: keeping all four
+      poles with b cut to two terms, by matching B and its slope at q = 1
+      (pole and zero almost equal, pole placement nearly singular), or by
+      dropping only the slowest pair - each did well without noise and
+      worse than the original's guess with it.
+      It was this start that showed the controller's timing up: with the
+      original's timing it drove the pump to its limit and kept it there.
+      Starting from the model also sets, in the controller: ScaledPivots
+      (b1 is about
+      5e-5 mcg/ml per ml/h, below the original's fixed pivot test);
+      GainSign, from the sign of s; and InitialCovariance =
+      ModelStartCovariance, 0.1 against the original's 1, as the start is
+      now worth trusting. Measured with pkpdrlsrun, 16 noise seeds, 4
+      hours, mean |error| from 10 minutes on and the highest effect-site
+      concentration reached in any run: BIS to 50 (75 kg man of 35),
+      1.32 and 7.5 mcg/ml from the original guess, 1.40 and 4.0 from the
+      model; effect site to 3 mcg/ml (noise SD 0.03), 0.28 and 30 against
+      0.12 and 4.6. The model start works for the other drugs too
+      (effect site, as in the note above: 2.7 to 10 % of the target for
+      all but midazolam, 36 %, with no overshoot beyond the higher
+      target) but is not their default: one fentanyl run in 8 ran away. Without noise BIS control from the model settles
+      1.8 high (51.8 for 50): the two-pole model is inside the dead zone,
+      so nothing corrects its steady-state gain.
+    - Tuning, propofol (Eleveld) under effect-site control from the model
+      start (pkpdrlsrun, 75 kg man of 35, noise SD 0.03, 32 seeds): a step
+      from 3 to 4.5 mcg/ml at 30 minutes, scored over the next 30 by the
+      integral of |error| (IAE, mcg/ml.min) and by the mean change of
+      pump rate from one cycle to the next in the last 15 (ml/h); then 4
+      hours of 3 and 4.5 in turn every 30 minutes as a check on the long
+      run. Lambda, pole, poles placed:
+        0.999, 0.7, 1 (the original's)  IAE 4.4, rate change 133, pump
+                                        off 61 % of cycles; 4 h error 0.22
+        0.995, 0.8, 1                   4.3, 125, 50 %; 0.20
+        0.995, 0.6, 3                   2.7, 48, 9 %; 0.16
+        0.997, 0.8, 2                   3.5, 35, 5 %; 0.18
+      One pole placed leaves the others at the origin and the pump
+      switching between nothing and a burst whatever lambda and pole are;
+      PoleCount is what quietens it. A lambda of 0.98 gives the best
+      single step (IAE 2.3 with 3 poles at 0.6) but is not safe: over 4
+      hours runs in the 32 ran away (effect site to 67 mcg/ml), and at
+      0.99 some still did with the slower settings. 0.995 and above
+      never passed 5.5 mcg/ml. Slower multiple poles (3 at 0.8, 2 at 0.9)
+      track badly; 4 or more poles at 0.5 and above is not reliable.
+      0.995, 0.6 and 3 (TunedLambda, TunedPole, TunedPoleCount) are what
+      the GUI sets when pole placement is chosen for this case, and for
+      this case only. They are not
+      for BIS control: there, over 16 seeds of 4 hours to a BIS of 50,
+      they gave a mean error of 3.8 against the original settings' 1.4,
+      two runs losing the set point. BIS and every other drug and model
+      keep the original's 0.999, 0.7 and 1.
+    - The predictive law (TRLSController.Law = clPredictive; what it is,
+      and that it is not a checked reproduction of Lelic and Zarrop's
+      GPP, is in uRLSControl.pas) against pole placement, on the tests of
+      the tuning note. Its settings came from a sweep of horizon 6 to 60,
+      control horizon 1 to 3, weight 0.001 to 0.3, pole 0.5 to 0.9 and 1
+      to 3 poles: horizon 12, control horizon 1, weight 0.03 (the
+      controller's defaults), pole 0.7, 3 poles, lambda 0.999. Propofol
+      (Eleveld), model start, pole placement first (tuned for the effect
+      site, original settings for BIS) and predictive second:
+        step 3 to 4.5 mcg/ml, 32 seeds   IAE 2.7 and 2.5; overshoot 0.17
+                                         and 0.07; time to 90 % 1.7 and
+                                         2.5 min; rate change per cycle
+                                         48 and 12 ml/h; pump off 9 %
+                                         and 1 % of cycles
+        4 hours of 3 and 4.5 in turn     mean error 0.156 and 0.141
+        BIS to 50, 16 seeds, 4 hours     mean error 1.40 and 0.65
+      Horizon 30, control horizon 2, weight 0.001 is quicker (IAE 1.9,
+      90 % in 1.6 min, rate change 26; BIS 0.88); horizon 60, control
+      horizon 3, weight 0.001, 2 poles at 0.9 is the smoothest (rate
+      change 6, IAE 2.6) but less sure under BIS (1.06, effect site to
+      12.5 in one run). Effect-site control of the other drugs, 8 seeds,
+      error as a percentage of the target, from the original guess: the
+      predictive law is better or within a point for all but etomidate
+      (8.2 against 5.0) - fentanyl 12.6 against 35, Eleveld 7.1 against
+      32 - and from the model better again (2.7 to 8.6 %, midazolam 27).
+      BIS control from the original GUESS is worse with it: Marsh 1.74
+      against 1.23, Paedfusor 4.76 against 1.56, Schneider 6.3 against
+      4.4, with runaways (effect site to 92 mcg/ml). From the MODEL it
+      is better for all four propofol models: Marsh 0.81 against 1.50,
+      Schneider 0.85 against 8.7, Paedfusor 1.03 against 1.97. So the
+      predictive law wants the model start for BIS. Without noise it
+      holds the set point exactly (3.000 mcg/ml), where pole placement
+      settles a little off. The predictive law is the default for
+      propofol (Eleveld), BIS and effect site alike; pole placement for
+      every other drug and model.
+    - The predictive law with the estimator free to move failed now and
+      then, which the first comparison (one patient, 32 seeds) did not
+      show. Over 9 patients (75 kg with and without opioids, 120 and 200
+      kg, an obese woman with opioids, 80 years with and without, 8
+      years, a neonate), BIS and effect site, 16 seeds of 4 hours each,
+      9 runs in 288 failed with the covariance of 0.1 that suits pole
+      placement: the pump held at its limit from the start (effect site
+      to 30-57 mcg/ml) or never started. A noisy first few samples, taken
+      at nearly no concentration, are enough to throw the estimate.
+      Smaller covariances failed less (3 at 0.01, 5 at 0.001, 3 at
+      0.0001) and 1e-6 not at all - none in 576 runs (32 seeds), and
+      none either with the start's gain made wrong by 0.33, 0.5, 2 and 3
+      times (PriorGainFactor), where the BIS error went 1.41, 1.28,
+      0.99 (right gain), 0.69, 0.55 and the effect-site error stayed at
+      0.16-0.17 mcg/ml. So with the predictive law the start is trusted
+      (PredictiveStartCovariance = 1e-6): at that size the two gain
+      parameters can still move by about their own size and the four of
+      A hardly at all, and the law's integral action covers the rest.
+      Pole placement keeps 0.1: it has no integral action and needs the
+      estimator to move.
+    - SteadyRate was wrong until 2026-12-28 (it ignored its argument), so
+      the pump limits the GUI derived from it were too, by the ratio of
+      the infusate's concentration to the target's: about 3 times too
+      high for propofol, more for the opioids. The limit is now
+      DefaultMaxRate, 8 times the steady rate of the deepest target
+      rounded up to 1, 2 or 5 x 10^n, for BIS as for the effect site
+      (500 ml/h for the 75 kg adult, either way), replacing the
+      original's fixed 1200 ml/h, which let the induction of an obese
+      patient overshoot under BIS control (effect site to 10-16 mcg/ml
+      in 3 of 16 runs at 120 kg). The figures for the other drugs
+      earlier in this header were measured with the old limits.
+    - The Eleveld model's "with opioids" covariate is TM3Comp's Opiates
+      argument, passed on by Create here.
     - The set point is Target1 for the first SwitchMinutes, Target2 for the
       next, and so on (SwitchMinutes = 0 holds Target1). The original's
       75 - 25*sgn(sin(t/5000)) is Target1 = 50, Target2 = 100 and
@@ -81,6 +234,19 @@ uses
   SysUtils, Math, newVM, uBodyStats, uModel3Comp, uRLSControl;
 
 const
+  // the estimator's covariance at Reset when it starts from the model
+  ModelStartCovariance = 0.1;
+  // and when the predictive law is in force (the note in the header)
+  PredictiveStartCovariance = 1e-6;
+  // pole placement tuned for propofol (Eleveld) under effect-site control
+  TunedLambda = 0.995;
+  TunedPole = 0.6;
+  TunedPoleCount = 3;
+  // the predictive law's pole settings (lambda stays 0.999)
+  PredictivePole = 0.7;
+  PredictivePoleCount = 3;
+  // DefaultMaxRate: the pump's limit as a multiple of the steady rate
+  MaxRateMultiple = 8;
   NoiseCount = 10000;
   NoiseHoldSeconds = 30;
 
@@ -102,21 +268,33 @@ type
     FMeasured, FSetPoint: Double;
     FVariable: TControlledVar;
     procedure FillNoise(Seed: Integer);
+    function CeForBIS(Target: Double): Double;
   public
     Target1, Target2: Double;    // set points, in the controlled variable's units
     SwitchMinutes: Double;       // 0 = Target1 throughout
     NoiseSD: Double;
     MaxRate: Double;             // ml/h
+    // True: Reset starts the estimator at the patient model's own ARX
+    // parameters (ModelTheta) rather than the original's fixed guess. The
+    // default is True for propofol with the Eleveld model, False otherwise.
+    StartFromModel: Boolean;
+    // For testing a model that is wrong for the patient: the gain (theta 5
+    // and 6) of the model-derived start is multiplied by this (1).
+    PriorGainFactor: Double;
     // Seed = 0 seeds the noise from the clock; any other value repeats.
-    constructor Create(Drug: TDrugs; Model: TModels; Weight: Integer;
-      Height: Double; Age: TAge; Sex: TSex; Variable: TControlledVar;
-      Seed: Integer = 0);
+    constructor Create(Drug: TDrugs; Model: TModels; Weight: Double;
+      Height: Double; Age: Double; Sex: TSex; Variable: TControlledVar;
+      Seed: Integer = 0; Opiates: Boolean = False);
     destructor Destroy; override;
     procedure Reset;
     procedure Step;
     function TrueValue: Double;      // the controlled variable without noise
     // ml/h that holds an effect-site concentration at steady state
     function SteadyRate(Concentration: Double): Double;
+    function DefaultMaxRate: Double;
+    // The controller's six parameters worked out from the patient model:
+    // see the note in the header.
+    procedure ModelTheta(out Theta: array of Double);
     function Cp: Double;             // plasma concentration
     function Ce: Double;             // effect-site concentration
     function BIS: Double;            // propofol only
@@ -134,10 +312,17 @@ type
     property SetPoint: Double read FSetPoint;
   end;
 
+function NiceCeil(x: Double): Double;
+
 // The models TM3Comp.Create accepts for a drug (it raises for any other).
 function ValidModelsFor(Drug: TDrugs): TModelSet;
 
 implementation
+
+const
+  // the original's starting vector (TRLSController.Create sets the same)
+  OriginalTheta: array[0..NumParams - 1] of Double =
+    (0.4, 0.08, -0.45, 0.33, -0.001, 0);
 
 function ValidModelsFor(Drug: TDrugs): TModelSet;
 begin
@@ -158,17 +343,21 @@ end;
 
 { TPKPDSim }
 
-constructor TPKPDSim.Create(Drug: TDrugs; Model: TModels; Weight: Integer;
-  Height: Double; Age: TAge; Sex: TSex; Variable: TControlledVar;
-  Seed: Integer = 0);
+constructor TPKPDSim.Create(Drug: TDrugs; Model: TModels; Weight: Double;
+  Height: Double; Age: Double; Sex: TSex; Variable: TControlledVar;
+  Seed: Integer = 0; Opiates: Boolean = False);
 begin
   inherited Create;
   if (Variable = cvBIS) and (Drug <> Propofol) then
     raise Exception.Create('BIS is only modelled for propofol');
-  FModel := TM3Comp.Create(Drug, Model, Weight, Height, Age, Sex);
+  // whole years for the models that count in them, the fraction for Eleveld
+  FModel := TM3Comp.Create(Drug, Model, Weight, Height,
+    EnsureRange(Trunc(Age), Low(TAge), High(TAge)), Sex, Max(0, Age), Opiates);
   FCtrl := TRLSController.Create;
   FVariable := Variable;
-  MaxRate := 1200;
+  MaxRate := 1200;   // the original's; see DefaultMaxRate
+  StartFromModel := (Drug = Propofol) and (Model = Eleveld);
+  PriorGainFactor := 1;
   if Variable = cvBIS then begin
     Target1 := 50; Target2 := 100;
     SwitchMinutes := 5000 * Pi / 60;
@@ -177,6 +366,13 @@ begin
     Target1 := 0; Target2 := 0;
     SwitchMinutes := 0;
     NoiseSD := 0;
+  end;
+  if (Drug = Propofol) and (Model = Eleveld) then begin
+    // the predictive law and its settings (the note in the header);
+    // everything else keeps the original's law and settings
+    FCtrl.Law := clPredictive;
+    FCtrl.Pole := PredictivePole;
+    FCtrl.PoleCount := PredictivePoleCount;
   end;
   FillNoise(Seed);
   Reset;
@@ -201,6 +397,8 @@ end;
 procedure TPKPDSim.Reset;
 var
   Gain: Double;
+  Theta: array[0..NumParams - 1] of Double;
+  i: Integer;
 begin
   FY := TVMobj.Create(4, 1);
   FTime := 0;
@@ -208,22 +406,174 @@ begin
   FVolume := 0;
   FMeasured := TrueValue;
   FSetPoint := Target1;
-  if FVariable = cvEffectSite then
+  for i := 0 to NumParams - 1 do FCtrl.InitialTheta[i] := OriginalTheta[i];
+  FCtrl.ScaledPivots := False;
+  FCtrl.AlignedTiming := True;
+  FCtrl.InitialCovariance := 1;
+  // more drug: more concentration, less BIS
+  if FVariable = cvEffectSite then FCtrl.GainSign := 1 else FCtrl.GainSign := -1;
+  if StartFromModel then begin
+    ModelTheta(Theta);
+    for i := 0 to NumParams - 1 do FCtrl.InitialTheta[i] := Theta[i];
+    FCtrl.ScaledPivots := True;
+    if FCtrl.Law = clPredictive then FCtrl.InitialCovariance := PredictiveStartCovariance
+    else FCtrl.InitialCovariance := ModelStartCovariance;
+    FCtrl.InitialTheta[Na] := FCtrl.InitialTheta[Na] * PriorGainFactor;
+    FCtrl.InitialTheta[Na + 1] := FCtrl.InitialTheta[Na + 1] * PriorGainFactor;
+    if Theta[Na] < 0 then FCtrl.GainSign := -1 else FCtrl.GainSign := 1;
+  end
+  else if FVariable = cvEffectSite then
     with FModel.fModelParams do begin
       // concentration held by 1 ml/h at steady state, as the first guess
       // at the plant gain B(1)/A(1); A(1) is 0.64 for the initial theta
       Gain := Concentration / 60 / (k10 * V1);
       FCtrl.InitialTheta[Na] := 0.64 * Gain;
-      FCtrl.GainSign := 1;
-    end
-  else FCtrl.GainSign := 0;
+    end;
   FCtrl.Reset;
 end;
 
+// The effect-site concentration at which the model's BIS is Target, by
+// bisection (the BIS falls as the concentration rises). A target at or
+// above the resting BIS, or one no concentration reaches, gives Ce50.
+function TPKPDSim.CeForBIS(Target: Double): Double;
+var
+  Lo, Hi, Mid: Double;
+  i: Integer;
+begin
+  Lo := 0;
+  Hi := 100 * FModel.pCe50;
+  if (Target >= FModel.BIS(Lo)) or (Target <= FModel.BIS(Hi)) then begin
+    result := FModel.pCe50;
+    Exit;
+  end;
+  for i := 1 to 60 do begin
+    Mid := 0.5 * (Lo + Hi);
+    if FModel.BIS(Mid) > Target then Lo := Mid else Hi := Mid;
+  end;
+  result := 0.5 * (Lo + Hi);
+end;
+
+procedure TPKPDSim.ModelTheta(out Theta: array of Double);
+var
+  Phi, V: TVMobj;
+  pole: array[0..3] of Double;
+  Dropped: array[0..3] of Boolean;
+  Zero: array[0..2] of Double;   // B's zeros, smallest first
+  a: array[0..4] of Double;      // A(q^-1) = prod(1 - p_i q^-1)
+  h, b: array[1..4] of Double;   // pulse response and numerator
+  x, f, df, dx, c1, c0, Disc, Scale, CeT, p1, p2: Double;
+  i, j, k, Nearest: Integer;
+begin
+  assert(Length(Theta) >= NumParams, 'TPKPDSim.ModelTheta : Theta too short');
+  // no "with" here: the record has a field called I
+  Phi := FModel.fModelParams.X;
+  // W's first column, for one ml/h: (ml/h)/60 * Concentration / V1 is
+  // the rise of C1 per minute
+  V := SubMatrix(FModel.fModelParams.W, 0, 0, 4, 1) *
+    (FModel.fModelParams.Concentration / 60 / FModel.fModelParams.V1);
+  for i := 0 to 3 do
+    pole[i] := Exp(FModel.fModelParams.Eigenvals[i, 0] * (T_Pump / 60));
+  a[0] := 1;
+  for i := 1 to 4 do a[i] := 0;
+  for i := 0 to 3 do
+    for j := i + 1 downto 1 do a[j] := a[j] - pole[i] * a[j - 1];
+  // h[j] = c Phi^(j-1) Gamma with c picking out the effect site
+  for j := 1 to 4 do begin
+    h[j] := V[3, 0];
+    V := MatMult(Phi, V);
+  end;
+  // B = A.H, which ends at q^-4
+  for j := 1 to 4 do begin
+    b[j] := 0;
+    for i := 0 to j - 1 do b[j] := b[j] + a[i] * h[j - i];
+  end;
+
+  // B's zeros: the roots in z of b1 z^3 + b2 z^2 + b3 z + b4. All three
+  // are real; Newton from z = 1, to the right of them all, comes down on
+  // the largest, and the other two are the roots of what is left.
+  x := 1;
+  for i := 1 to 100 do begin
+    f := ((b[1] * x + b[2]) * x + b[3]) * x + b[4];
+    df := (3 * b[1] * x + 2 * b[2]) * x + b[3];
+    if df = 0 then Break;
+    dx := f / df;
+    x := x - dx;
+    if Abs(dx) < 1e-15 then Break;
+  end;
+  Zero[2] := x;
+  c1 := b[2] + b[1] * x;
+  c0 := b[3] + c1 * x;
+  Disc := Sqrt(Max(0, c1 * c1 - 4 * b[1] * c0));
+  Zero[0] := Min((-c1 - Disc) / (2 * b[1]), (-c1 + Disc) / (2 * b[1]));
+  Zero[1] := Max((-c1 - Disc) / (2 * b[1]), (-c1 + Disc) / (2 * b[1]));
+
+  // each of the two slow zeros takes the pole nearest it out of the model
+  for i := 0 to 3 do Dropped[i] := False;
+  for k := 2 downto 1 do begin
+    Nearest := -1;
+    for i := 0 to 3 do
+      if not Dropped[i] and
+         ((Nearest < 0) or (Abs(pole[i] - Zero[k]) < Abs(pole[Nearest] - Zero[k]))) then
+        Nearest := i;
+    Dropped[Nearest] := True;
+  end;
+  p1 := 0; p2 := 0; j := 0;
+  for i := 0 to 3 do
+    if not Dropped[i] then begin
+      if j = 0 then p1 := pole[i] else p2 := pole[i];
+      Inc(j);
+    end;
+
+  Scale := 1;
+  if FVariable = cvBIS then begin
+    CeT := CeForBIS(Target1);
+    Scale := (FModel.BIS(CeT) - FModel.BIS(0)) / CeT;
+  end;
+  Theta[0] := p1 + p2;
+  Theta[1] := -p1 * p2;
+  Theta[2] := 0;
+  Theta[3] := 0;
+  Theta[Na] := Scale * b[1];
+  Theta[Na + 1] := -Scale * b[1] * Zero[0];
+end;
+
+// (Until 2026-12-28 this was written inside "with fModelParams", where
+// "Concentration" is the infusate's, so it ignored its argument and gave
+// the rate for a concentration numerically equal to the infusate's.)
 function TPKPDSim.SteadyRate(Concentration: Double): Double;
 begin
-  with FModel.fModelParams do
-    result := Concentration * 60 * k10 * V1 / Self.FModel.fModelParams.Concentration;
+  result := Concentration * 60 * FModel.fModelParams.k10 * FModel.fModelParams.V1 /
+    FModel.fModelParams.Concentration;
+end;
+
+// The smallest of 1, 2, 5 x 10^n that is not below x.
+function NiceCeil(x: Double): Double;
+var
+  p: Double;
+begin
+  if x <= 0 then begin result := 1; Exit; end;
+  p := Power(10, Floor(Log10(x)));
+  if x <= p then result := p
+  else if x <= 2 * p then result := 2 * p
+  else if x <= 5 * p then result := 5 * p
+  else result := 10 * p;
+end;
+
+// A pump limit to suit the patient and the set points as they stand:
+// MaxRateMultiple times the rate that holds the deepest target at steady
+// state, rounded up to 1, 2 or 5 x 10^n.
+function TPKPDSim.DefaultMaxRate: Double;
+var
+  CeMax: Double;
+begin
+  if FVariable = cvBIS then begin
+    CeMax := CeForBIS(Target1);
+    if (SwitchMinutes > 0) and (Target2 < Target1) then CeMax := CeForBIS(Target2);
+  end else begin
+    CeMax := Target1;
+    if SwitchMinutes > 0 then CeMax := Max(Target1, Target2);
+  end;
+  result := NiceCeil(MaxRateMultiple * SteadyRate(CeMax));
 end;
 
 function TPKPDSim.Cp: Double;

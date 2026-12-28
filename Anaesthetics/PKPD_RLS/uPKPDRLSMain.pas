@@ -29,11 +29,24 @@ unit uPKPDRLSMain;
       it for this program (two Y axes, fixed ranges, hh:mm time axis,
       scrolling), which reproduce the Delphi TPolygraf component.
 
+    "With opioids" is the Eleveld model's covariate. The pump limit, when
+    left to the program, is TPKPDSim.DefaultMaxRate.
+    The patient's weight and age are not restricted to adults: the
+    Eleveld model runs down to the neonate (age 0, a fraction for months),
+    and uModel3Comp takes a fractional weight and age for it. The other
+    models are given the whole years and may refuse (Paedfusor under 1).
     The original was fixed at propofol (Eleveld), 75 kg, 1.75 m, 35, male,
     with remifentanil commented out. The drug, model, patient, controlled
-    variable, set points, noise and pump limit are controls here. Changing
-    the drug, model, patient or controlled variable starts a new run; the
-    rest take effect at the next pump cycle.
+    variable, set points, noise, pump limit, closed-loop pole and how many
+    poles are placed there, forgetting factor (lambda) and the estimator's starting vector are controls here.
+    Changing the drug, model, patient, controlled variable or estimator
+    start begins a new run; the rest take effect at the next pump cycle.
+    "Control law" is the original's pole placement or the multi-step
+    predictive law of uRLSControl.pas, which "Horizon" and "Move weight"
+    belong to; choosing it starts a new run from the patient's model.
+    "Estimator start" is the original's fixed guess or, the default for
+    propofol with the Eleveld model, the parameters worked out from the
+    patient's own model (TPKPDSim.ModelTheta, uPKPDSim.pas).
 
     Tabs:
       Controller    - "Patient" above (plasma and effect-site concentration
@@ -55,7 +68,9 @@ unit uPKPDRLSMain;
     Command line: --snapshot=<prefix> runs --minutes (default 120) of the
     simulation at once, saves <prefix>_patient.png, _pump.png, _bolus.png
     and _symbols.png, prints the status text and exits. --drug=, --model=,
-    --var=bis|ce, --scroll=0|1|2 (the time axis choice) and --seed= choose
+    --var=bis|ce, --lambda=, --pole=, --poles=, --law=pp|gpp, --horizon=, --moveweight=, --weight=, --height=, --age=, --opioids=0|1,
+    --start=model|original, --scroll=0|1|2 (the
+    time axis choice) and --seed= choose
     the run (seed 0, the default with no
     snapshot, draws new noise each time).
 
@@ -88,11 +103,12 @@ type
     procedure Timer1Timer(Sender: TObject);
     procedure pnlPlotsResize(Sender: TObject);
   private
-    cbDrug, cbModel, cbSex, cbVariable, cbScroll: TComboBox;
-    seWeight, seAge, seSpeed: TSpinEdit;
-    fseHeight, fseTarget1, fseTarget2, fseSwitch, fseNoise, fseMaxRate,
-      fsePole, fseBolus: TFloatSpinEdit;
+    cbDrug, cbModel, cbSex, cbVariable, cbScroll, cbStart, cbLaw: TComboBox;
+    seSpeed, sePoles, seHorizon: TSpinEdit;
+    fseWeight, fseAge, fseHeight, fseTarget1, fseTarget2, fseSwitch, fseNoise, fseMaxRate,
+      fsePole, fseLambda, fseMoveWeight, fseBolus: TFloatSpinEdit;
     btnStart, btnReset, btnBolus: TButton;
+    chkOpioids: TCheckBox;
     Memo1: TMemo;
     FPatient, FPump, FBolus, FSymbols: TVMPlot2D;
     FSim: TPKPDSim;
@@ -113,7 +129,12 @@ type
     procedure FillModels;
     procedure FillVariables;
     procedure SetDefaultTargets;
+    procedure SetDefaultStart;
+    procedure SetDefaultTuning;
+    procedure SetDefaultLaw;
+    procedure SetDefaultDoses;
     procedure DrugChanged(Sender: TObject);
+    procedure LawChanged(Sender: TObject);
     procedure RunChanged(Sender: TObject);
     procedure SettingChanged(Sender: TObject);
     procedure ScrollChanged(Sender: TObject);
@@ -141,19 +162,6 @@ implementation
 const
   XSpan = 1800;       // the time axis starts at 30 minutes long
   XInterval = 300;    // with a tick every 5
-
-// The smallest of 1, 2, 5 x 10^n that is not below x.
-function NiceCeil(x: Double): Double;
-var
-  p: Double;
-begin
-  if x <= 0 then begin result := 1; Exit; end;
-  p := Power(10, Floor(Log10(x)));
-  if x <= p then result := p
-  else if x <= 2 * p then result := 2 * p
-  else if x <= 5 * p then result := 5 * p
-  else result := 10 * p;
-end;
 
 // A typical effect-site target for each drug, in its compartment units
 // (mcg/ml for propofol, thiopentone, midazolam, ketamine and etomidate,
@@ -289,13 +297,26 @@ begin
   cbModel := AddCombo('Model', @RunChanged);
 
   AddHeading('Patient');
-  seWeight := AddSpin('Weight (kg)', 30, 200, 75, @RunChanged);
-  fseHeight := AddFloat('Height (m)', 1.0, 2.2, 1.75, 0.01, 2, @RunChanged);
-  seAge := AddSpin('Age (years)', 16, 100, 35, @RunChanged);
+  // no lower limits to speak of: the Eleveld model runs down to neonates
+  // (age 0; 0.5 is six months). The other models take the whole years.
+  fseWeight := AddFloat('Weight (kg)', 0.5, 300, 75, 1, 1, @RunChanged);
+  fseHeight := AddFloat('Height (m)', 0.3, 2.5, 1.75, 0.01, 2, @RunChanged);
+  fseAge := AddFloat('Age (years)', 0, 110, 35, 1, 2, @RunChanged);
   cbSex := AddCombo('Sex', @RunChanged);
   cbSex.Items.Add('Male');
   cbSex.Items.Add('Female');
   cbSex.ItemIndex := 0;
+  // the Eleveld model's covariate; the other models take no notice of it
+  chkOpioids := TCheckBox.Create(Self);
+  chkOpioids.Parent := pnlLeft;
+  chkOpioids.SetBounds(LeftX, FNextY, 244, 23);
+  chkOpioids.Caption := 'With opioids (Eleveld model)';
+  chkOpioids.Checked := Opt('opioids', '0') = '1';
+  chkOpioids.OnChange := @RunChanged;
+  Inc(FNextY, RowH);
+  fseWeight.Value := EnsureRange(StrToFloatDef(Opt('weight', ''), 75), 0.5, 300);
+  fseHeight.Value := EnsureRange(StrToFloatDef(Opt('height', ''), 1.75), 0.3, 2.5);
+  fseAge.Value := EnsureRange(StrToFloatDef(Opt('age', ''), 35), 0, 110);
 
   AddHeading('Controller');
   cbVariable := AddCombo('Control', @RunChanged);
@@ -304,7 +325,20 @@ begin
   fseSwitch := AddFloat('Switch every (min)', 0, 10000, 5000 * Pi / 60, 5, 1, @SettingChanged);
   fseNoise := AddFloat('Noise SD', 0, 1000, 1, 0.1, 3, @SettingChanged);
   fseMaxRate := AddFloat('Max rate (ml/h)', 0, 5000, 1200, 50, 0, @SettingChanged);
+  cbLaw := AddCombo('Control law', @LawChanged);
+  cbLaw.Items.Add('Pole placement');
+  cbLaw.Items.Add('Predictive');
+  cbLaw.ItemIndex := 0;
   fsePole := AddFloat('Closed-loop pole', 0, 0.99, 0.7, 0.05, 2, @SettingChanged);
+  sePoles := AddSpin('Poles placed there', 1, 5, 1, @SettingChanged);
+  fseLambda := AddFloat('Forgetting factor', 0.9, 1, 0.999, 0.001, 4, @SettingChanged);
+  seHorizon := AddSpin('Horizon (cycles)', 2, MaxHorizon, 12, @SettingChanged);
+  seHorizon.Value := EnsureRange(StrToIntDef(Opt('horizon', ''), 12), 2, MaxHorizon);
+  fseMoveWeight := AddFloat('Move weight', 0, 100, 0.03, 0.01, 3, @SettingChanged);
+  fseMoveWeight.Value := EnsureRange(StrToFloatDef(Opt('moveweight', ''), 0.03), 0, 100);
+  cbStart := AddCombo('Estimator start', @RunChanged);
+  cbStart.Items.Add('Original guess');
+  cbStart.Items.Add('Patient model');
 
   AddHeading('Run');
   seSpeed := AddSpin('Cycles per tick', 1, 200, 1, nil);
@@ -348,6 +382,17 @@ begin
   FillVariables;
   if SameText(Opt('var', ''), 'ce') then cbVariable.ItemIndex := cbVariable.Items.Count - 1;
   SetDefaultTargets;
+  SetDefaultLaw;
+  if SameText(Opt('law', ''), 'gpp') then cbLaw.ItemIndex := 1
+  else if SameText(Opt('law', ''), 'pp') then cbLaw.ItemIndex := 0;
+  SetDefaultStart;
+  if cbLaw.ItemIndex = 1 then cbStart.ItemIndex := 1;
+  SetDefaultTuning;
+  fsePole.Value := EnsureRange(StrToFloatDef(Opt('pole', ''), fsePole.Value), 0, 0.99);
+  sePoles.Value := EnsureRange(StrToIntDef(Opt('poles', ''), sePoles.Value), 1, 5);
+  fseLambda.Value := EnsureRange(StrToFloatDef(Opt('lambda', ''), fseLambda.Value), 0.9, 1);
+  if SameText(Opt('start', ''), 'model') then cbStart.ItemIndex := 1
+  else if SameText(Opt('start', ''), 'original') then cbStart.ItemIndex := 0;
   FUpdating := False;
 
   pcMain.ActivePage := tsControl;
@@ -418,8 +463,7 @@ begin
     fseTarget2.Value := 100;
     fseSwitch.Value := 5000 * Pi / 60;
     fseNoise.Value := 1;
-    fseBolus.Value := 210;
-    fseMaxRate.Value := 1200;
+    SetDefaultDoses;
   end else begin
     T := DefaultTarget(SelectedDrug);
     fseTarget1.Value := T;
@@ -431,6 +475,75 @@ begin
   end;
 end;
 
+// The estimator starts from the patient's own model for propofol with the
+// Eleveld model, and from the original's fixed guess for the rest.
+procedure TfmMain.SetDefaultStart;
+begin
+  if (SelectedDrug = Propofol) and (SelectedModel = Eleveld) then cbStart.ItemIndex := 1
+  else cbStart.ItemIndex := 0;
+end;
+
+// The predictive law for propofol with the Eleveld model, the original's
+// pole placement for the rest.
+procedure TfmMain.SetDefaultLaw;
+begin
+  if (SelectedDrug = Propofol) and (SelectedModel = Eleveld) then cbLaw.ItemIndex := 1
+  else cbLaw.ItemIndex := 0;
+end;
+
+// The bolus and the pump's limit. For BIS the bolus is the original's
+// 210 mg, which was for 75 kg, in proportion to the weight; the rest are
+// set to 0, which NewRun fills in once the model is known.
+procedure TfmMain.SetDefaultDoses;
+begin
+  if (SelectedDrug = Propofol) and (cbVariable.Items[cbVariable.ItemIndex] = 'BIS') then begin
+    fseBolus.Value := 210 / 75 * fseWeight.Value;
+    fseMaxRate.Value := 0;
+  end else begin
+    fseBolus.Value := 0;
+    fseMaxRate.Value := 0;
+  end;
+end;
+
+// Lambda, the pole and how many poles go there: the tuned values for
+// propofol (Eleveld) under effect-site control, the original's otherwise
+// (see the tuning note in uPKPDSim.pas).
+procedure TfmMain.SetDefaultTuning;
+begin
+  if cbLaw.ItemIndex = 1 then begin
+    // the predictive law's settings, the same for every drug
+    fseLambda.Value := 0.999;
+    fsePole.Value := 0.7;
+    sePoles.Value := 3;
+  end
+  else if (SelectedDrug = Propofol) and (SelectedModel = Eleveld) and
+     (cbVariable.Items[cbVariable.ItemIndex] <> 'BIS') then begin
+    fseLambda.Value := TunedLambda;
+    fsePole.Value := TunedPole;
+    sePoles.Value := TunedPoleCount;
+  end else begin
+    fseLambda.Value := 0.999;
+    fsePole.Value := 0.7;
+    sePoles.Value := 1;
+  end;
+end;
+
+// Changing the law starts a new run with that law's settings. The
+// predictive law also turns the estimator's start to the patient's model,
+// which it needs for BIS control (uRLSControl.pas); it can be turned back.
+procedure TfmMain.LawChanged(Sender: TObject);
+begin
+  if FUpdating then Exit;
+  FUpdating := True;
+  try
+    if cbLaw.ItemIndex = 1 then cbStart.ItemIndex := 1 else SetDefaultStart;
+    SetDefaultTuning;
+  finally
+    FUpdating := False;
+  end;
+  NewRun;
+end;
+
 procedure TfmMain.DrugChanged(Sender: TObject);
 begin
   if FUpdating then Exit;
@@ -439,6 +552,10 @@ begin
     FillModels;
     FillVariables;
     SetDefaultTargets;
+    SetDefaultLaw;
+    SetDefaultStart;
+    if cbLaw.ItemIndex = 1 then cbStart.ItemIndex := 1;
+    SetDefaultTuning;
   finally
     FUpdating := False;
   end;
@@ -448,10 +565,23 @@ end;
 procedure TfmMain.RunChanged(Sender: TObject);
 begin
   if FUpdating then Exit;
-  if Sender = cbVariable then begin
+  if (Sender = cbVariable) or (Sender = cbModel) or (Sender = fseWeight) or
+     (Sender = fseHeight) or (Sender = fseAge) or (Sender = cbSex) or
+     (Sender = chkOpioids) then begin
     FUpdating := True;
     try
-      SetDefaultTargets;
+      if Sender = cbVariable then begin
+        SetDefaultTargets;
+        SetDefaultTuning;
+      end
+      else if Sender = cbModel then begin
+        SetDefaultLaw;
+        SetDefaultStart;
+        if cbLaw.ItemIndex = 1 then cbStart.ItemIndex := 1;
+        SetDefaultTuning;
+        SetDefaultDoses;
+      end
+      else SetDefaultDoses;   // the patient: a new bolus and pump limit
     finally
       FUpdating := False;
     end;
@@ -508,6 +638,12 @@ begin
   FSim.NoiseSD := fseNoise.Value;
   FSim.MaxRate := fseMaxRate.Value;
   FSim.Controller.Pole := fsePole.Value;
+  FSim.Controller.Lambda := fseLambda.Value;
+  FSim.Controller.PoleCount := sePoles.Value;
+  if cbLaw.ItemIndex = 1 then FSim.Controller.Law := clPredictive
+  else FSim.Controller.Law := clPolePlacement;
+  FSim.Controller.Horizon := seHorizon.Value;
+  FSim.Controller.ControlWeight := fseMoveWeight.Value;
 end;
 
 // A new patient, model and controller from the controls, and empty charts.
@@ -524,8 +660,8 @@ begin
   if cbSex.ItemIndex = 1 then Sex := Female else Sex := Male;
   Old := FSim;
   try
-    FSim := TPKPDSim.Create(SelectedDrug, SelectedModel, seWeight.Value,
-      fseHeight.Value, seAge.Value, Sex, Variable, FSeed);
+    FSim := TPKPDSim.Create(SelectedDrug, SelectedModel, fseWeight.Value,
+      fseHeight.Value, fseAge.Value, Sex, Variable, FSeed, chkOpioids.Checked);
   except
     on E: Exception do begin
       FSim := Old;
@@ -537,14 +673,12 @@ begin
   if fseBolus.Value = 0 then
     // enough to take the plasma to three times the target at once
     fseBolus.Value := 3 * fseTarget1.Value * FSim.Model.fModelParams.V1;
-  if fseMaxRate.Value = 0 then
-    // About three times what holds the higher target (ten times still let
-    // fentanyl reach five times its target in the first minutes). The original's 1200 ml/h is
-    // a propofol figure: for alfentanil at 500 mcg/ml it is 600 mg an hour,
-    // and one bad design before the estimates settle, held at that limit,
-    // put the effect site beyond recovery (7000 ng/ml for a target of 100).
-    fseMaxRate.Value := NiceCeil(3 * FSim.SteadyRate(Max(fseTarget1.Value, fseTarget2.Value)));
   ApplySettings;
+  if fseMaxRate.Value = 0 then
+    // eight times what holds the deepest target (TPKPDSim.DefaultMaxRate)
+    fseMaxRate.Value := FSim.DefaultMaxRate;
+  ApplySettings;
+  FSim.StartFromModel := cbStart.ItemIndex = 1;
   FSim.Reset;
   SetupPlots;
   ShowStatus;
@@ -557,9 +691,9 @@ var
 begin
   // --- Patient ---
   FPatient.ClearSeries;
-  FPatient.Title := Format('%s (%s): %d kg, %.2f m, %d y, %s',
+  FPatient.Title := Format('%s (%s): %.4g kg, %.2f m, %.4g y, %s',
     [FSim.Model.fModelParams.DrugName, FSim.Model.fModelParams.ModelName,
-     seWeight.Value, fseHeight.Value, seAge.Value, cbSex.Text]);
+     fseWeight.Value, fseHeight.Value, fseAge.Value, cbSex.Text]);
   FPatient.XAxisTitle := 'Time (h:min)';
   FPatient.XAxisFormat := pxfHM;
   FPatient.SetXAxis(0, XSpan, XInterval);
@@ -650,7 +784,11 @@ begin
     L.Add(Format('Total dose  %.4g %s', [FSim.TotalDose, FSim.DoseUnits]));
     L.Add(Format('Infusate    %.4g %s/ml', [FSim.Model.fModelParams.Concentration, FSim.DoseUnits]));
     L.Add('');
-    L.Add('Estimator');
+    if FSim.Controller.Law = clPredictive then L.Add('Law         predictive')
+    else L.Add('Law         pole placement');
+    if FSim.StartFromModel then L.Add('Estimator (from the model)')
+    else L.Add('Estimator (original guess)');
+    L.Add(Format('Lambda      %.4f', [FSim.Controller.Lambda]));
     L.Add(Format('Model error %.3g', [FSim.Controller.Epsilon]));
     if FSim.Controller.Tuned then L.Add('Tuned       yes') else L.Add('Tuned       no');
     for i := 0 to Na - 1 do

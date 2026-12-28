@@ -102,30 +102,30 @@ type
   Function IBW(Height : double; ThisSex : Tsex):Integer;
   function ABM( IdealWeight,totalWeight :double):Integer;
   function fatPercent(ActualWeight,IdealWeight:double):Integer;
-  function freeFatMass(Age:Tage;Sex : Tsex; aWeight, aHeight : Double):Double;
+  function freeFatMass(Age: Double;Sex : Tsex; aWeight, aHeight : Double):Double;
 // functions required by Eleveld model
-  function f_ageing(x : double ;age :Tage): double;
+  function f_ageing(x : double ;age : Double): double;
   function f_sigmoid(x,E50,lambda:double):double;
   function f_central(x:double):double;
   function f_CLmaturation(PMA :double):double;
-  function f_Q3Maturation(Age :Tage): Double;
-  function f_opiates(x:double;age : Tage; opiates:boolean):Double;
+  function f_Q3Maturation(Age : Double): Double;
+  function f_opiates(x:double;age : Double; opiates:boolean):Double;
 // now calculate Eleveld p_k parameters
   function calc_V1_art(weight : double):double;
   function calc_V1_venous( weight : double):double;
-  function calc_V2(age : Tage;weight : double):double;
-  function calc_v3( Age:Tage;Sex : Tsex; aWeight, aHeight : Double;
+  function calc_V2(age : Double;weight : double):double;
+  function calc_v3( Age: Double;Sex : Tsex; aWeight, aHeight : Double;
                    Opiates : Boolean):Double;
-  function calc_CL(Age :Tage;sex :Tsex;PMA,weight : double;opiates :Boolean ):double;
-  function calc_q2_art(age : Tage; weight : double):double;
-  function calc_q2_ven( age : Tage; weight : double):double;
-  function calc_q3(Age:Tage;Sex : Tsex; aWeight, aHeight : Double;
+  function calc_CL(Age : Double;sex :Tsex;PMA,weight : double;opiates :Boolean ):double;
+  function calc_q2_art(age : Double; weight : double):double;
+  function calc_q2_ven( age : Double; weight : double):double;
+  function calc_q3(Age: Double;Sex : Tsex; aWeight, aHeight : Double;
                    Opiates : Boolean):double;
-  function calc_Ce50(age :Tage):Double;
+  function calc_Ce50(age : Double):Double;
   function calc_ke0_art(weight : double):double;
   function calc_gamma(Ce,Ce50 : Double):Double;
   function calc_bis(Ce,Ce50 : Double):Double;
-  function Calc_bis_delay(age :Tage):double;
+  function Calc_bis_delay(age : Double):double;
 
 
 implementation
@@ -229,7 +229,7 @@ begin
   fatPercent := round(100*((ActualWeight-IdealWeight)/ActualWeight));
 end;
 
-function freeFatMass(Age:Tage;Sex : Tsex; aWeight, aHeight : Double):Double;
+function freeFatMass(Age: Double;Sex : Tsex; aWeight, aHeight : Double):Double;
 
 //As calculated by Al-Sallami et al see BJA 120(5) 942-959
 
@@ -240,11 +240,14 @@ begin
   aBMI := BMI(aWeight,aHeight);
   case sex of
     Male: begin
+        // at birth (Age = 0) the power is infinite and the term its limit
+        if Age <= 0 then LHTerm := 0.88 else
         LHTerm := 0.88 +(1-0.88)/(1+Power((Age/13.4),-12.7));
         RHTerm := (9270*aWeight)/(6680+216*aBMI);
     end;
 
     Female : begin
+        if Age <= 0 then LHTerm := 1.11 else
         LHTerm := 1.11 +(1-1.11)/(1+Power((Age/7.1),-1.1));
         RHTerm := (9270*aWeight)/(8780+244*aBMI);
     end;
@@ -254,7 +257,7 @@ end;
 
 // Functions required by eleveld model
 
-function f_ageing(x : double; age :Tage):Double;
+function f_ageing(x : double; age : Double):Double;
 begin
   f_ageing := exp( x*(age - age_ref));
 end;
@@ -274,12 +277,12 @@ begin
   f_CLmaturation := f_sigmoid(PMA,Prop_Theta8,Prop_Theta9);
 end;
 
-function f_Q3Maturation(Age :Tage): Double;
+function f_Q3Maturation(Age : Double): Double;
 begin
   f_Q3Maturation := f_sigmoid((52*age+40),Prop_Theta14,1);
 end;
 
-function f_opiates(x:double;Age :TAge;opiates:boolean):Double;
+function f_opiates(x:double;Age : Double;opiates:boolean):Double;
 begin
   if opiates  then
      f_opiates := exp(x*Age)
@@ -297,19 +300,19 @@ begin
   calc_V1_venous := calc_V1_art(weight)*(1+Prop_Theta17*(1+f_central(weight)));
 end;
 
-function calc_V2(age : Tage; weight : double):double;
+function calc_V2(age : Double; weight : double):double;
 begin
   calc_V2 := Prop_Theta2*(weight/weight_ref)*f_ageing(Prop_Theta10,age);
 end;
 
-function calc_v3( Age:Tage;Sex : Tsex; aWeight, aHeight : Double;Opiates : Boolean):Double;
+function calc_v3( Age: Double;Sex : Tsex; aWeight, aHeight : Double;Opiates : Boolean):Double;
 begin
   calc_v3 := Prop_Theta3*(freeFatMass(Age,sex,aWeight,aHeight)
                 /freefatmass(age_ref,male,weight_ref,height_ref))
                 *f_opiates(Prop_Theta13,age,opiates);
 end;
 
-function calc_CL(age :Tage;sex :Tsex;PMA,weight : double;opiates :Boolean ):double;
+function calc_CL(age : Double;sex :Tsex;PMA,weight : double;opiates :Boolean ):double;
 var
   term1,term2,term3 : Double;
 begin
@@ -322,7 +325,7 @@ begin
   calc_CL := term1*term2*term3*f_opiates(Prop_Theta11,age,opiates);
 end;
 
-function calc_q2_art(age : Tage; weight : double):double;
+function calc_q2_art(age : Double; weight : double):double;
 var
   term1,term2: double;
 begin
@@ -331,12 +334,12 @@ begin
   calc_q2_art := term1*term2;
 end;
 
-function calc_q2_ven( age : Tage; weight : double):double;
+function calc_q2_ven( age : Double; weight : double):double;
 begin
   calc_q2_ven := Prop_Theta18 * calc_q2_art(age,weight);
 end;
 
-function calc_q3(Age:Tage;Sex : Tsex; aWeight, aHeight : Double;
+function calc_q3(Age: Double;Sex : Tsex; aWeight, aHeight : Double;
                    Opiates : Boolean):double;
 var
   term1, term2 : double;
@@ -347,7 +350,7 @@ begin
   calc_q3 := Prop_Theta6 * term1 * term2;
 end;
 
-function calc_Ce50(age :Tage):Double;
+function calc_Ce50(age : Double):Double;
 begin
   calc_Ce50 := Prop_Phi1 * f_ageing(Prop_Phi7,age);
 end;
@@ -371,7 +374,7 @@ begin
   calc_bis := Prop_Phi3*(1-term1);
 end;
 
-function Calc_bis_delay(age :Tage):double;
+function Calc_bis_delay(age : Double):double;
 begin
   calc_bis_delay := 15+exp(Prop_Phi6*age);
 end;

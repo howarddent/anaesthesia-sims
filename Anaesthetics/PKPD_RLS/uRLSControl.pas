@@ -48,13 +48,58 @@ unit uRLSControl;
       original's. So is the arrangement of the Sylvester matrix, which
       puts B's coefficients one row lower than a textbook A.F + B.G = T
       would (it solves A.F + q^-1.B.G = T), with the regressor and the
-      control law offset to match.
+      control law offset to match (but see AlignedTiming below).
     - RandWalk is kept as it ran, not as it reads. "for i := 1 to
       NumParams do d[1] := d[1] + walksize" adds NumParams*WalkSize (0.6)
       to the first covariance element only; d[i] was surely meant.
       Changing it would change the controller, so it is left, and flagged
       here. Set RandomWalkAll to try the other reading.
     - GainSign is new, and off unless asked for: see its declaration.
+    - ScaledPivots is new too, and off unless asked for.
+    - AlignedTiming is new and ON by default: it corrects the original's
+      timing, and False gives the original's back. The original's
+      arrangement is one sample out: the
+      regressor pairs y(t) with u(t-2) and u(t-3) counting the rate that
+      has just run as u(t), and the control law then works out "u(t)" from
+      u(t-1), u(t-2) on the same count - but that rate has already been
+      given, and the answer is used for the next cycle. The loop therefore
+      has one more sample of delay than the design A F + q^-1 B G = T
+      allows for. An estimator that begins from a rough guess learns its
+      way round that; an accurate model put in from the start does not
+      (the pump sat at its limit). AlignedTiming counts the rate about to
+      be chosen as u(t), so the rate that has just run is u(t-1): the
+      regressor and the law both move up one, and design and loop agree.
+      What it does to the tracking, drug by drug, is in uPKPDSim.pas.
+
+    - The predictive law (Law = clPredictive) is new. It was asked for as
+      "GPP", Lelic and Zarrop's generalized pole placement (Int. J.
+      Control 46, 1987), but that paper was not to hand and this is NOT a
+      reproduction of it: it is a multi-step predictive law of the same
+      family, written from first principles, and should be checked
+      against the paper before being called GPP. What it does, at each
+      sample, with the model in force
+         A y(t) = (th5 q^-2 + th6 q^-3) u(t),  u(t) the rate about to run
+      (the AlignedTiming count, whatever that switch says):
+        1. The model is taken in incremental form, A.D y = B.D u + C e
+           with D = 1 - q^-1, which is what gives integral action, and
+           C = (1 - Pole q^-1)^PoleCount the observer polynomial: these
+           are closed-loop poles, placed exactly. y and D u are filtered
+           by 1/C (PredFilterUpdate).
+        2. The free response f(j), j = 1..Horizon, is the filtered model
+           run on with no further change of rate, multiplied back by C.
+        3. s(j) is the response to one unit change of rate made now.
+        4. The ControlHorizon changes of rate du are those minimising
+             sum over j = 2..Horizon of (r(j) - f(j) - sum s(j-k) du(k))^2
+               + rho . sum du(k)^2
+           where r(j) = w - Pole^j (w - y(t)) runs from the measurement
+           to the set point w at the pole, and rho is ControlWeight times
+           the mean diagonal of S'S, so that the weight means the same
+           whatever the units. The first change is applied; the rate is
+           never below 0.
+      Nothing is solved that can be singular for want of A and B being
+      coprime, so no pivot test. GainSign is honoured: an estimate whose
+      gain has the wrong sign is not used and the last good one stays in
+      force. Results against the pole placement law are in uPKPDSim.pas.
 
     The model identified is
        A(q^-1) y(t) = B(q^-1) u(t) + e(t)
@@ -82,6 +127,9 @@ const
   NumParams = Na + Nb - Tau + 1;
   MaxStore = 10;
   MaxOrder = 12;
+  PredHist = 16;       // samples of filtered history the predictive law keeps
+  MaxHorizon = 360;    // an hour of pump cycles
+  MaxControlHorizon = 6;
 
 type
   // The last MaxStore+1 values of a signal: Prev(0) is the newest.
@@ -102,8 +150,16 @@ type
 
   { TRLSController }
 
+  // The control law: the original's pole placement, or the multi-step
+  // predictive law described in the header.
+  TControlLaw = (clPolePlacement, clPredictive);
+
   TRLSController = class
   private
+    FYf, FDuf: array[0..PredHist - 1] of Double;   // filtered y and delta-u, newest first
+    FPredReady: Boolean;
+    FGoodTheta: array[0..NumParams - 1] of Double;
+    FHaveGood: Boolean;
     FY, FU, FR, FE: TStore;
     FTheta, FX, FL, FD: TVMobj;   // NumParams x 1
     FUMat: TVMobj;                // NumParams x NumParams, strictly upper
@@ -118,11 +174,26 @@ type
     function ControlOutput: Double;
     procedure RandWalk;
     function GetTheta(i: Integer): Double;
+    function UShift: Integer;
+    procedure PredFilterUpdate;
+    function PredictiveOutput: Double;
+    procedure PredPolys(out c: array of Double; out nc: Integer);
   public
     // settings: change them before Reset or between samples
     Lambda: Double;        // forgetting factor (0.999)
     DeadZone: Double;      // no update while DeadZone*|epsilon| < y (200)
     Pole: Double;          // closed-loop pole, T = 1 - Pole q^-1 (0.7)
+    // Not in the original: T = (1 - Pole q^-1)^PoleCount. 1 (the default)
+    // is the original's T, which leaves every other closed-loop pole at
+    // the origin; more of them at Pole make a gentler controller. Limited
+    // at each design to one less than the order of the closed loop, the
+    // most the pole-placement equations as arranged here can take.
+    PoleCount: Integer;
+    // The predictive law's settings (see the header)
+    Law: TControlLaw;          // clPolePlacement
+    Horizon: Integer;          // N2, samples ahead the cost runs to (12)
+    ControlHorizon: Integer;   // NU, future moves the pump is allowed (1)
+    ControlWeight: Double;     // weight on the moves, relative to the plant (0.03)
     InitialCovariance: Double;   // D at Reset (1)
     RandomWalkAll: Boolean;      // see the RandWalk note in the header
     // Not in the original: +1 or -1 says which way the plant is known to
@@ -131,6 +202,14 @@ type
     // in force. 0 (the default) is the original's behaviour. See the note
     // in uPKPDSim.pas on why effect-site control needs it.
     GainSign: Integer;
+    // Not in the original either: True divides B's columns of the
+    // pole-placement matrix by B's largest coefficient before the solve,
+    // so the 1e-6 pivot test does not depend on the units of the input.
+    // False (the default) is the original's test.
+    ScaledPivots: Boolean;
+    // True (the default): the rate that has just run is u(t-1), not u(t)
+    // - see the header. False is the original's arrangement.
+    AlignedTiming: Boolean;
     InitialTheta: array[0..NumParams - 1] of Double;
     constructor Create;
     procedure Reset;
@@ -235,9 +314,16 @@ begin
   Lambda := 0.999;
   DeadZone := 200;
   Pole := 0.7;
+  PoleCount := 1;
+  Law := clPolePlacement;
+  Horizon := 12;
+  ControlHorizon := 1;
+  ControlWeight := 0.03;
   InitialCovariance := 1;
   RandomWalkAll := False;
   GainSign := 0;
+  ScaledPivots := False;
+  AlignedTiming := True;
   for i := 0 to NumParams - 1 do InitialTheta[i] := Theta0[i];
   Reset;
 end;
@@ -264,6 +350,147 @@ begin
   FF := PolyNull; FG := PolyNull; FH := PolyNull;
   FEpsilon := 0; FModelOutput := 0; FTrace := 0;
   FTuned := False; FSolved := False;
+  FPredReady := False;
+  FHaveGood := False;
+end;
+
+// The predictive law's filter polynomial (1 - Pole q^-1)^PoleCount, at
+// most the fifth power.
+procedure TRLSController.PredPolys(out c: array of Double; out nc: Integer);
+var
+  i, j: Integer;
+begin
+  nc := EnsureRange(PoleCount, 1, 5);
+  c[0] := 1;
+  for i := 1 to 5 do c[i] := 0;
+  for i := 1 to nc do
+    for j := i downto 1 do c[j] := c[j] - Pole * c[j - 1];
+end;
+
+// Moves the filtered histories on one sample: yf = y/C at time t and
+// duf = (u(t-1) - u(t-2))/C. Run at every sample whichever law is in
+// force, so the laws can be changed over in mid-run.
+procedure TRLSController.PredFilterUpdate;
+var
+  c: array[0..5] of Double;
+  nc, i: Integer;
+  C1, v: Double;
+begin
+  PredPolys(c, nc);
+  if not FPredReady then begin
+    // as if the first measurement had been there for ever, the pump off
+    C1 := 0;
+    for i := 0 to nc do C1 := C1 + c[i];
+    for i := 0 to PredHist - 1 do begin
+      FYf[i] := FY.Prev(0) / C1;
+      FDuf[i] := 0;
+    end;
+    FPredReady := True;
+    Exit;
+  end;
+  for i := PredHist - 1 downto 1 do begin
+    FYf[i] := FYf[i - 1];
+    FDuf[i] := FDuf[i - 1];
+  end;
+  v := FY.Prev(0);
+  for i := 1 to nc do v := v - c[i] * FYf[i];
+  FYf[0] := v;
+  v := FU.Prev(0) - FU.Prev(1);
+  for i := 1 to nc do v := v - c[i] * FDuf[i];
+  FDuf[0] := v;
+end;
+
+// The predictive law: see the header. Returns the rate for the cycle
+// about to start.
+function TRLSController.PredictiveOutput: Double;
+const
+  N1 = 2;     // the first output the move about to be made can reach
+var
+  c: array[0..5] of Double;
+  at: array[0..Na + 1] of Double;       // A.(1 - q^-1)
+  yf, duf, s: array[-PredHist..MaxHorizon] of Double;
+  f: array[1..MaxHorizon] of Double;
+  G, M, V, E: TVMobj;
+  nc, i, j, k, N2, NU, Rows: Integer;
+  b0, b1, ASum, BSum, w, Alpha, r, Tr: Double;
+  Good: Boolean;
+begin
+  result := FU.Prev(0);
+  // the model in force: the newest estimate unless it has the wrong sign
+  ASum := 1;
+  for i := 0 to Na - 1 do ASum := ASum - FTheta[i, 0];
+  BSum := FTheta[Na, 0] + FTheta[Na + 1, 0];
+  Good := (BSum <> 0) and ((GainSign = 0) or (Sign(BSum * ASum) = Sign(GainSign)));
+  if Good then begin
+    for i := 0 to NumParams - 1 do FGoodTheta[i] := FTheta[i, 0];
+    FHaveGood := True;
+  end;
+  FSolved := False;
+  if not FHaveGood then Exit;
+
+  PredPolys(c, nc);
+  at[0] := 1;
+  for i := 1 to Na do at[i] := -FGoodTheta[i - 1];
+  at[Na + 1] := 0;
+  for i := Na + 1 downto 1 do at[i] := at[i] - at[i - 1];
+  b0 := FGoodTheta[Na];
+  b1 := FGoodTheta[Na + 1];
+  N2 := EnsureRange(Horizon, N1, MaxHorizon);
+  NU := EnsureRange(ControlHorizon, 1, Min(MaxControlHorizon, N2 - N1 + 1));
+
+  // free response: the filtered model run on with no further moves
+  for k := 0 to PredHist - 1 do yf[-k] := FYf[k];
+  for k := 0 to PredHist - 2 do duf[-1 - k] := FDuf[k];
+  duf[-PredHist] := 0;
+  for j := 0 to N2 do begin
+    duf[j] := 0;
+    for i := 1 to nc do duf[j] := duf[j] - c[i] * duf[j - i];
+  end;
+  for j := 1 to N2 do begin
+    yf[j] := b0 * duf[j - 2] + b1 * duf[j - 3];
+    for i := 1 to Na + 1 do yf[j] := yf[j] - at[i] * yf[j - i];
+    f[j] := 0;
+    for i := 0 to nc do f[j] := f[j] + c[i] * yf[j - i];
+  end;
+  // response to one unit move made now
+  for j := -PredHist to -1 do s[j] := 0;
+  for j := 0 to N2 do begin
+    s[j] := 0;
+    if j = 2 then s[j] := b0;
+    if j = 3 then s[j] := b1;
+    for i := 1 to Na + 1 do s[j] := s[j] - at[i] * s[j - i];
+  end;
+
+  Rows := N2 - N1 + 1;
+  G := TVMobj.Create(Rows, NU);
+  E := TVMobj.Create(Rows, 1);
+  w := FR.Prev(0);
+  Alpha := 1;
+  for j := 1 to N2 do begin
+    Alpha := Alpha * Pole;
+    if j >= N1 then begin
+      // the reference: from the measurement to the set point at Pole
+      r := w - Alpha * (w - FY.Prev(0));
+      E[j - N1, 0] := r - f[j];
+      for k := 0 to NU - 1 do
+        if j - k >= 0 then G[j - N1, k] := s[j - k];
+    end;
+  end;
+  M := MatMult(G.Transpose, G);
+  Tr := 0;
+  for k := 0 to NU - 1 do Tr := Tr + M[k, k];
+  if Tr <= 0 then Exit;
+  for k := 0 to NU - 1 do M[k, k] := M[k, k] + ControlWeight * Tr / NU;
+  V := MatMult(G.Transpose, E);
+  if LinearSolve(M, V) <> 0 then Exit;
+  FSolved := True;
+  result := FU.Prev(0) + V[0, 0];
+  if result < 0 then result := 0;
+end;
+
+function TRLSController.UShift: Integer;
+begin
+  if AlignedTiming then result := 1 else result := 0;
 end;
 
 function TRLSController.GetTheta(i: Integer): Double;
@@ -306,7 +533,7 @@ var
   i: Integer;
 begin
   for i := 1 to Na do FX[i - 1, 0] := FY.Prev(i);
-  for i := 1 to Nb - Tau + 1 do FX[Na + i - 1, 0] := FU.Prev(i + Tau);
+  for i := 1 to Nb - Tau + 1 do FX[Na + i - 1, 0] := FU.Prev(i + Tau - UShift);
 
   FEpsilon := FY.Prev(0) - MatMult(FX.Transpose, FTheta)[0, 0];
   FE.NewValue(FEpsilon);
@@ -346,7 +573,7 @@ procedure TRLSController.PolySynthesis(const R, S, C, Ct: TQPoly);
 var
   i, j, Shift, Order, FDegree, GDegree, Row: Integer;
   M, Rhs: TVMobj;
-  R1, Gain, MinPivot: Double;
+  R1, Gain, MinPivot, RScale: Double;
 begin
   FSolved := False;
   FDegree := R.Deg;
@@ -357,6 +584,13 @@ begin
   R1 := PolyAtOne(R);
   if R1 = 0 then Exit;
   if (GainSign <> 0) and (Sign(R1 * PolyAtOne(S)) <> Sign(GainSign)) then Exit;
+
+  RScale := 1;
+  if ScaledPivots then begin
+    RScale := 0;
+    for i := 0 to R.Deg do RScale := Max(RScale, Abs(R.C[0, i]));
+    if RScale = 0 then Exit;
+  end;
 
   M := TVMobj.Create(Order, Order);
   Rhs := TVMobj.Create(Order, 1);
@@ -371,7 +605,7 @@ begin
   for j := FDegree to Order - 1 do begin
     for i := 0 to Order - 1 do begin
       Row := i + Shift;
-      if Row <= Order - 1 then M[Row, j] := R.C[0, i];
+      if Row <= Order - 1 then M[Row, j] := R.C[0, i] / RScale;
     end;
     Inc(Shift);
   end;
@@ -389,7 +623,7 @@ begin
   for i := 1 to FDegree do FF.C[0, i] := Rhs[i - 1, 0];
   FG := PolyNull;
   FG.Deg := GDegree;
-  for i := 0 to GDegree do FG.C[0, i] := Rhs[FDegree + i, 0];
+  for i := 0 to GDegree do FG.C[0, i] := Rhs[FDegree + i, 0] / RScale;
   Gain := PolyAtOne(Ct) / PolyAtOne(C) / R1;   // T(1)/R(1): Ct = T.C
   FH := PolyNull;
   FH.Deg := C.Deg;
@@ -403,7 +637,7 @@ var
   i: Integer;
 begin
   result := 0;
-  for i := 1 to FF.Deg do result := result - FF.C[0, i] * FU.Prev(i);
+  for i := 1 to FF.Deg do result := result - FF.C[0, i] * FU.Prev(i - UShift);
   for i := 0 to FH.Deg do result := result + FH.C[0, i] * FR.Prev(i);
   for i := 0 to FG.Deg do result := result - FG.C[0, i] * FY.Prev(i);
   if result < 0 then result := 0;
@@ -425,7 +659,8 @@ end;
 
 function TRLSController.Update(yt, ut, rt: Double): Double;
 var
-  A, B, C, T, Ct: TQPoly;
+  A, B, C, T, T1, Ct: TQPoly;
+  i: Integer;
 begin
   Inc(FNumSamples);
   FY.NewValue(yt);
@@ -433,11 +668,19 @@ begin
   FU.NewValue(ut);
 
   if FNumSamples > Na then FModelOutput := Identify;
+  PredFilterUpdate;
+  if Law = clPredictive then begin
+    if Abs(FL[0, 0]) > 0.2 then RandWalk;
+    result := PredictiveOutput;
+    Exit;
+  end;
   AssignPolys(A, B, C);
-  T := PolyNull;
-  T.Deg := 1;
-  T.C[0, 0] := 1;
-  T.C[0, 1] := -Pole;
+  T1 := PolyNull;
+  T1.Deg := 1;
+  T1.C[0, 0] := 1;
+  T1.C[0, 1] := -Pole;
+  T := T1;
+  for i := 2 to Min(PoleCount, A.Deg + B.Deg - 1) do T := PolyMul(T, T1);
   Ct := PolyMul(T, C);
   PolySynthesis(B, A, C, Ct);
   if Abs(FL[0, 0]) > 0.2 then RandWalk;

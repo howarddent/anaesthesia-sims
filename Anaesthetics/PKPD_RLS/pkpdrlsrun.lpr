@@ -24,8 +24,19 @@ program pkpdrlsrun;
           -Fu../../newVM/LMath/UNonLinEq -Fi../../newVM -FUlib pkpdrlsrun.lpr
       pkpdrlsrun [--drug=Propofol] [--model=Eleveld] [--weight=75]
         [--height=1.75] [--age=35] [--sex=M] [--var=bis|ce] [--target=50]
-        [--target2=100] [--switch=261.8] [--noise=1] [--maxrate=1200]
+        [--target2=100] [--switch=261.8] [--noise=1] [--maxrate=]
+        [--lambda=0.999] [--pole=0.7] [--poles=1] [--start=model|original]
+        [--opioids=0|1] [--priorgain=1] [--law=pp|gpp] [--horizon=12] [--nu=1] [--moveweight=0.03]
         [--minutes=120] [--every=5] [--seed=1]
+    --lambda is the estimator's forgetting factor, --pole the closed-loop
+    pole and --poles how many closed-loop poles are put there (the rest are
+    at the origin). --law=gpp is the predictive law of uRLSControl.pas,
+    with its horizon, control horizon and weight on the pump's moves; it
+    wants --pole=0.7 --poles=3 and, for BIS, --start=model. --start chooses the estimator's starting vector: the patient's own
+    model (the default for propofol with the Eleveld model) or the
+    original's fixed guess.
+    --maxrate defaults to TPKPDSim.DefaultMaxRate, 8 times the rate that
+    holds the deepest target, rounded up.
     --every is the interval between printed rows, in minutes. The noise is
     seeded with --seed (default 1, so two runs agree; 0 seeds from the clock).
 
@@ -90,20 +101,41 @@ begin
   else Variable := cvBIS;
   if SameText(Opt('sex', 'M'), 'F') then Sex := Female else Sex := Male;
 
-  Sim := TPKPDSim.Create(Drug, Model, Round(OptF('weight', 75)), OptF('height', 1.75),
-    Round(OptF('age', 35)), Sex, Variable, Round(OptF('seed', 1)));
+  Sim := TPKPDSim.Create(Drug, Model, OptF('weight', 75), OptF('height', 1.75),
+    OptF('age', 35), Sex, Variable, Round(OptF('seed', 1)),
+    Opt('opioids', '0') = '1');
   try
     Sim.Target1 := OptF('target', Sim.Target1);
     Sim.Target2 := OptF('target2', Sim.Target2);
     Sim.SwitchMinutes := OptF('switch', Sim.SwitchMinutes);
     Sim.NoiseSD := OptF('noise', Sim.NoiseSD);
-    Sim.MaxRate := OptF('maxrate', Sim.MaxRate);
+    if Opt('maxrate', '') = '' then Sim.MaxRate := Sim.DefaultMaxRate
+    else Sim.MaxRate := OptF('maxrate', Sim.MaxRate);
+    Sim.Controller.Lambda := OptF('lambda', Sim.Controller.Lambda);
+    Sim.Controller.Pole := OptF('pole', Sim.Controller.Pole);
+    Sim.Controller.PoleCount := Round(OptF('poles', Sim.Controller.PoleCount));
+    if SameText(Opt('law', ''), 'gpp') then Sim.Controller.Law := clPredictive
+    else if SameText(Opt('law', ''), 'pp') then Sim.Controller.Law := clPolePlacement;
+    Sim.PriorGainFactor := OptF('priorgain', 1);
+    Sim.Controller.Horizon := Round(OptF('horizon', Sim.Controller.Horizon));
+    Sim.Controller.ControlHorizon := Round(OptF('nu', Sim.Controller.ControlHorizon));
+    Sim.Controller.ControlWeight := OptF('moveweight', Sim.Controller.ControlWeight);
+    if SameText(Opt('start', ''), 'model') then Sim.StartFromModel := True
+    else if SameText(Opt('start', ''), 'original') then Sim.StartFromModel := False;
     Sim.Reset;
     Steps := Round(OptF('minutes', 120) * 60 / T_Pump);
     Every := Max(1, Round(OptF('every', 5) * 60 / T_Pump));
-    WriteLn(Format('%s (%s), %d kg, %.2f m, %d y; controlling %s',
-      [DrugNameStrings[Drug], ModelNameStrings[Model], Round(Sim.Model.fWeight),
-       Sim.Model.fHeight, Integer(Sim.Model.fAge), Sim.VariableName]));
+    if Sim.Model.fOpiates then WriteLn('with opioids (Eleveld covariate)');
+    WriteLn(Format('%s (%s), %.4g kg, %.2f m, %.4g y; controlling %s',
+      [DrugNameStrings[Drug], ModelNameStrings[Model], Sim.Model.fWeight,
+       Sim.Model.fHeight, Sim.Model.fAgeYears, Sim.VariableName]));
+    with Sim.Model.fModelParams do
+      WriteLn(Format('V1 %.4g V2 %.4g V3 %.4g l; k10 %.4g k12 %.4g k13 %.4g k21 %.4g k31 %.4g ke0 %.4g /min',
+        [V1, V2, V3, k10, k12, k13, k21, k31, ke0]));
+    WriteLn(Format('pump limit %.4g ml/h', [Sim.MaxRate]));
+    Write('theta at start:');
+    for i := 0 to NumParams - 1 do Write(Format(' %.6g', [Sim.Controller.Theta[i]]));
+    WriteLn;
     WriteLn(Format('%8s %8s %9s %9s %9s %9s %9s %10s %6s',
       ['min', 'target', 'measured', 'true', 'Cp', 'Ce', 'ml/h', 'dose ' + Sim.DoseUnits, 'tuned']));
     SumAbs := 0; SumSq := 0; NErr := 0;
@@ -120,7 +152,7 @@ begin
            Sim.Infusion, Sim.TotalDose, BoolToStr(Sim.Controller.Tuned, 'yes', 'no')]));
     end;
     Write('theta:');
-    for i := 0 to NumParams - 1 do Write(Format(' %.5g', [Sim.Controller.Theta[i]]));
+    for i := 0 to NumParams - 1 do Write(Format(' %.6g', [Sim.Controller.Theta[i]]));
     WriteLn;
     if NErr > 0 then
       WriteLn(Format('second half: mean |error| %.3f, rms error %.3f',
