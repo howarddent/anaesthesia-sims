@@ -44,6 +44,9 @@ unit uPKPDRLSMain;
     "Control law" is the original's pole placement or the multi-step
     predictive law of uRLSControl.pas, which "Horizon" and "Move weight"
     belong to; choosing it starts a new run from the patient's model.
+    "Cancel tolerance" belongs to pole placement: above 0 it cancels a
+    pole of the estimated model against its zero when they are that close
+    (TRLSController.CancelTolerance).
     "Estimator start" is the original's fixed guess or, the default for
     propofol with the Eleveld model, the parameters worked out from the
     patient's own model (TPKPDSim.ModelTheta, uPKPDSim.pas).
@@ -68,7 +71,7 @@ unit uPKPDRLSMain;
     Command line: --snapshot=<prefix> runs --minutes (default 120) of the
     simulation at once, saves <prefix>_patient.png, _pump.png, _bolus.png
     and _symbols.png, prints the status text and exits. --drug=, --model=,
-    --var=bis|ce, --lambda=, --pole=, --poles=, --law=pp|gpp, --horizon=, --moveweight=, --weight=, --height=, --age=, --opioids=0|1,
+    --var=bis|ce, --lambda=, --pole=, --poles=, --law=pp|gpp, --horizon=, --moveweight=, --weight=, --height=, --age=, --opioids=0|1, --cancel=,
     --start=model|original, --scroll=0|1|2 (the
     time axis choice) and --seed= choose
     the run (seed 0, the default with no
@@ -106,7 +109,7 @@ type
     cbDrug, cbModel, cbSex, cbVariable, cbScroll, cbStart, cbLaw: TComboBox;
     seSpeed, sePoles, seHorizon: TSpinEdit;
     fseWeight, fseAge, fseHeight, fseTarget1, fseTarget2, fseSwitch, fseNoise, fseMaxRate,
-      fsePole, fseLambda, fseMoveWeight, fseBolus: TFloatSpinEdit;
+      fsePole, fseLambda, fseMoveWeight, fseCancel, fseBolus: TFloatSpinEdit;
     btnStart, btnReset, btnBolus: TButton;
     chkOpioids: TCheckBox;
     Memo1: TMemo;
@@ -336,6 +339,8 @@ begin
   seHorizon.Value := EnsureRange(StrToIntDef(Opt('horizon', ''), 12), 2, MaxHorizon);
   fseMoveWeight := AddFloat('Move weight', 0, 100, 0.03, 0.01, 3, @SettingChanged);
   fseMoveWeight.Value := EnsureRange(StrToFloatDef(Opt('moveweight', ''), 0.03), 0, 100);
+  fseCancel := AddFloat('Cancel tolerance', 0, 1, 0, 0.01, 3, @SettingChanged);
+  fseCancel.Value := EnsureRange(StrToFloatDef(Opt('cancel', ''), 0), 0, 1);
   cbStart := AddCombo('Estimator start', @RunChanged);
   cbStart.Items.Add('Original guess');
   cbStart.Items.Add('Patient model');
@@ -644,6 +649,7 @@ begin
   else FSim.Controller.Law := clPolePlacement;
   FSim.Controller.Horizon := seHorizon.Value;
   FSim.Controller.ControlWeight := fseMoveWeight.Value;
+  FSim.Controller.CancelTolerance := fseCancel.Value;
 end;
 
 // A new patient, model and controller from the controls, and empty charts.
