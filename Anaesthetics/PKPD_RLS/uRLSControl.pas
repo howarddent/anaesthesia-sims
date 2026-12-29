@@ -82,6 +82,20 @@ unit uRLSControl;
       controller being designed for what is left. An unstable common
       factor is never cancelled. What it did to the tracking is in
       uPKPDSim.pas.
+    - ExtraDelay is new: the usual adjustment of pole placement for
+      open-loop delay, the model's numerator multiplied by q^-n. The loop
+      as it stands has two samples of delay and the model two (B starts at
+      q^-1 and the design is for q^-1.B); ExtraDelay adds n to both laws.
+      PlausibleFactor, also new, is described at its declaration. Both
+      are measured in uPKPDSim.pas.
+    - FilteredEstimator is new and off unless asked for. The original fits
+      A.y = B.u to the signals as measured, which has no place for a
+      resting level: a BIS of 93 with the pump off can only be had by
+      A(1) = 0, so the estimate is pulled about by the level as much as
+      by the patient's response. With FilteredEstimator the same theta is
+      fitted to A.dy = B.du, the increments of y and u after 1/C (the
+      predictive law's filter, which keeps the differencing from handing
+      the estimator nothing but noise). Measured in uPKPDSim.pas.
     - The predictive law (Law = clPredictive) is new. It was asked for as
       "GPP", Lelic and Zarrop's generalized pole placement (Int. J.
       Control 46, 1987), but that paper was not to hand and this is NOT a
@@ -103,7 +117,9 @@ unit uRLSControl;
              sum over j = 2..Horizon of (r(j) - f(j) - sum s(j-k) du(k))^2
                + rho . sum du(k)^2
            where r(j) = w - Pole^j (w - y(t)) runs from the measurement
-           to the set point w at the pole, and rho is ControlWeight times
+           to the set point w at the pole (with ExtraDelay n it starts
+           n samples on, from the free response there, and the sum runs
+           from 2 + n to Horizon + n), and rho is ControlWeight times
            the mean diagonal of S'S, so that the weight means the same
            whatever the units. The first change is applied; the rate is
            never below 0.
@@ -136,11 +152,12 @@ const
   // the original's Nd = -1 and Nc = 0 (no noise polynomial) leave
   // NumParams = Na+Nb-Tau+Nc+Nd+2
   NumParams = Na + Nb - Tau + 1;
-  MaxStore = 10;
-  MaxOrder = 12;
+  MaxStore = 16;
+  MaxOrder = 18;
   PredHist = 16;       // samples of filtered history the predictive law keeps
   MaxHorizon = 360;    // an hour of pump cycles
   MaxControlHorizon = 6;
+  MaxExtraDelay = 10;
 
 type
   // The last MaxStore+1 values of a signal: Prev(0) is the newest.
@@ -164,6 +181,7 @@ type
   // The control law: the original's pole placement, or the multi-step
   // predictive law described in the header.
   TControlLaw = (clPolePlacement, clPredictive);
+  TThetaArray = array[0..NumParams - 1] of Double;
 
   TRLSController = class
   private
@@ -187,6 +205,8 @@ type
     procedure RandWalk;
     function GetTheta(i: Integer): Double;
     function UShift: Integer;
+    function XDelay: Integer;
+    function ThetaArray: TThetaArray;
     function CancelCommonFactor(var A, B: TQPoly): Boolean;
     procedure PredFilterUpdate;
     function PredictiveOutput: Double;
@@ -207,6 +227,32 @@ type
     // is taken out of both before the design (see the header). 0 (the
     // default) never cancels.
     CancelTolerance: Double;
+    // Not in the original: whole samples of delay in the plant beyond the
+    // two the loop itself has (a slow monitor, say). The numerator of the
+    // model is moved back by that many samples - in the regressor, in the
+    // pole-placement design (B gains that many leading zeros, and F as
+    // many more terms) and in the predictive law (its first output
+    // reached moves out). 0 to MaxExtraDelay; 0 by default.
+    ExtraDelay: Integer;
+    // Predictive law only. Above 1, an estimate is used only if its
+    // response to a change of rate, at the end of the horizon, is within
+    // this factor either way of the response of InitialTheta - for when
+    // InitialTheta is a model worth trusting (uPKPDSim sets it with the
+    // model-derived start). Otherwise the last estimate that passed stays
+    // in force. 0 (the default): no such test.
+    PlausibleFactor: Double;
+    // Not in the original. True: the model is fitted to the increments of
+    // y and u after both have been through 1/C, the predictive law's
+    // filter - A.dy = B.du, which is the model that law predicts with,
+    // and in which a resting level of y (a BIS of 93 with the pump off)
+    // and slow drift do not appear. False (the default): the original's
+    // fit of A.y = B.u to the signals as measured. See the header.
+    FilteredEstimator: Boolean;
+    // With FilteredEstimator: no update while the (filtered) error is
+    // inside +-DeadBand, in place of the original's relative dead zone.
+    DeadBand: Double;
+    // D at Reset for the two b's is InitialCovariance times this (1).
+    CovarianceBScale: Double;
     // The predictive law's settings (see the header)
     Law: TControlLaw;          // clPolePlacement
     Horizon: Integer;          // N2, samples ahead the cost runs to (12)
@@ -336,6 +382,11 @@ begin
   Pole := 0.7;
   PoleCount := 1;
   CancelTolerance := 0;
+  ExtraDelay := 0;
+  PlausibleFactor := 0;
+  FilteredEstimator := False;
+  DeadBand := 0;
+  CovarianceBScale := 1;
   Law := clPolePlacement;
   Horizon := 12;
   ControlHorizon := 1;
@@ -366,6 +417,7 @@ begin
   FTheta := TVMobj.Create(NumParams, 1);
   for i := 0 to NumParams - 1 do begin
     FD[i, 0] := InitialCovariance;
+    if i >= Na then FD[i, 0] := InitialCovariance * CovarianceBScale;
     FTheta[i, 0] := InitialTheta[i];
   end;
   FF := PolyNull; FG := PolyNull; FH := PolyNull;
@@ -383,13 +435,14 @@ end;
 function TRLSController.CancelCommonFactor(var A, B: TQPoly): Boolean;
 var
   z0, r, p, dp, step: Double;
-  i, n, it: Integer;
+  i, n, it, d: Integer;
   Reduced: TQPoly;
 begin
   result := False;
   n := A.Deg;
-  if (CancelTolerance <= 0) or (B.Deg <> 2) or (n < 2) or (B.C[0, 1] = 0) then Exit;
-  z0 := -B.C[0, 2] / B.C[0, 1];
+  d := XDelay;
+  if (CancelTolerance <= 0) or (B.Deg <> 2 + d) or (n < 2) or (B.C[0, 1 + d] = 0) then Exit;
+  z0 := -B.C[0, 2 + d] / B.C[0, 1 + d];
   // Newton from z0 on p(z) = z^n A(1/z) = sum A[i] z^(n-i)
   r := z0;
   for it := 1 to 30 do begin
@@ -411,8 +464,8 @@ begin
   Reduced.C[0, 0] := 1;
   for i := 1 to n - 1 do Reduced.C[0, i] := A.C[0, i] + r * Reduced.C[0, i - 1];
   A := Reduced;
-  B.C[0, 2] := 0;
-  B.Deg := 1;
+  B.C[0, 2 + d] := 0;
+  B.Deg := 1 + d;
   Inc(FCancelCount);
   result := True;
 end;
@@ -466,17 +519,38 @@ end;
 // The predictive law: see the header. Returns the rate for the cycle
 // about to start.
 function TRLSController.PredictiveOutput: Double;
-const
-  N1 = 2;     // the first output the move about to be made can reach
 var
+  N1: Integer;   // the first output the move about to be made can reach
   c: array[0..5] of Double;
   at: array[0..Na + 1] of Double;       // A.(1 - q^-1)
   yf, duf, s: array[-PredHist..MaxHorizon] of Double;
   f: array[1..MaxHorizon] of Double;
   G, M, V, E: TVMobj;
-  nc, i, j, k, N2, NU, Rows: Integer;
-  b0, b1, ASum, BSum, w, Alpha, r, Tr: Double;
+  nc, i, j, k, N2, NU, Rows, d: Integer;
+  b0, b1, ASum, BSum, w, Alpha, r, Tr, Start, SEst, SRef: Double;
   Good: Boolean;
+
+  // the response N samples after a unit change of rate, for a theta
+  function StepAt(const Th: array of Double; N: Integer): Double;
+  var
+    a2: array[0..Na + 1] of Double;
+    x: array[-PredHist..MaxHorizon] of Double;
+    ii, jj: Integer;
+  begin
+    a2[0] := 1;
+    for ii := 1 to Na do a2[ii] := -Th[ii - 1];
+    a2[Na + 1] := 0;
+    for ii := Na + 1 downto 1 do a2[ii] := a2[ii] - a2[ii - 1];
+    for jj := -PredHist to -1 do x[jj] := 0;
+    for jj := 0 to N do begin
+      x[jj] := 0;
+      if jj = 2 + XDelay then x[jj] := Th[Na];
+      if jj = 3 + XDelay then x[jj] := Th[Na + 1];
+      for ii := 1 to Na + 1 do x[jj] := x[jj] - a2[ii] * x[jj - ii];
+    end;
+    result := x[N];
+  end;
+
 begin
   result := FU.Prev(0);
   // the model in force: the newest estimate unless it has the wrong sign
@@ -484,6 +558,13 @@ begin
   for i := 0 to Na - 1 do ASum := ASum - FTheta[i, 0];
   BSum := FTheta[Na, 0] + FTheta[Na + 1, 0];
   Good := (BSum <> 0) and ((GainSign = 0) or (Sign(BSum * ASum) = Sign(GainSign)));
+  if Good and (PlausibleFactor > 1) then begin
+    k := EnsureRange(Horizon + XDelay, 2 + XDelay, MaxHorizon);
+    SEst := StepAt(ThetaArray, k);
+    SRef := StepAt(InitialTheta, k);
+    Good := (SRef <> 0) and (SEst / SRef > 1 / PlausibleFactor) and
+      (SEst / SRef < PlausibleFactor);
+  end;
   if Good then begin
     for i := 0 to NumParams - 1 do FGoodTheta[i] := FTheta[i, 0];
     FHaveGood := True;
@@ -498,7 +579,9 @@ begin
   for i := Na + 1 downto 1 do at[i] := at[i] - at[i - 1];
   b0 := FGoodTheta[Na];
   b1 := FGoodTheta[Na + 1];
-  N2 := EnsureRange(Horizon, N1, MaxHorizon);
+  d := XDelay;
+  N1 := 2 + d;
+  N2 := EnsureRange(Horizon + d, N1, MaxHorizon);
   NU := EnsureRange(ControlHorizon, 1, Min(MaxControlHorizon, N2 - N1 + 1));
 
   // free response: the filtered model run on with no further moves
@@ -510,7 +593,7 @@ begin
     for i := 1 to nc do duf[j] := duf[j] - c[i] * duf[j - i];
   end;
   for j := 1 to N2 do begin
-    yf[j] := b0 * duf[j - 2] + b1 * duf[j - 3];
+    yf[j] := b0 * duf[j - 2 - d] + b1 * duf[j - 3 - d];
     for i := 1 to Na + 1 do yf[j] := yf[j] - at[i] * yf[j - i];
     f[j] := 0;
     for i := 0 to nc do f[j] := f[j] + c[i] * yf[j - i];
@@ -519,8 +602,8 @@ begin
   for j := -PredHist to -1 do s[j] := 0;
   for j := 0 to N2 do begin
     s[j] := 0;
-    if j = 2 then s[j] := b0;
-    if j = 3 then s[j] := b1;
+    if j = 2 + d then s[j] := b0;
+    if j = 3 + d then s[j] := b1;
     for i := 1 to Na + 1 do s[j] := s[j] - at[i] * s[j - i];
   end;
 
@@ -529,11 +612,14 @@ begin
   E := TVMobj.Create(Rows, 1);
   w := FR.Prev(0);
   Alpha := 1;
-  for j := 1 to N2 do begin
+  if d = 0 then Start := FY.Prev(0) else Start := f[d];
+  for j := d + 1 to N2 do begin
     Alpha := Alpha * Pole;
     if j >= N1 then begin
-      // the reference: from the measurement to the set point at Pole
-      r := w - Alpha * (w - FY.Prev(0));
+      // the reference: to the set point at Pole, from the measurement
+      // or, with extra delay, from where the output will be when the
+      // move about to be made can first reach it
+      r := w - Alpha * (w - Start);
       E[j - N1, 0] := r - f[j];
       for k := 0 to NU - 1 do
         if j - k >= 0 then G[j - N1, k] := s[j - k];
@@ -549,6 +635,18 @@ begin
   FSolved := True;
   result := FU.Prev(0) + V[0, 0];
   if result < 0 then result := 0;
+end;
+
+function TRLSController.ThetaArray: TThetaArray;
+var
+  i: Integer;
+begin
+  for i := 0 to NumParams - 1 do result[i] := FTheta[i, 0];
+end;
+
+function TRLSController.XDelay: Integer;
+begin
+  result := EnsureRange(ExtraDelay, 0, MaxExtraDelay);
 end;
 
 function TRLSController.UShift: Integer;
@@ -595,21 +693,30 @@ function TRLSController.Identify: Double;
 var
   i: Integer;
 begin
-  for i := 1 to Na do FX[i - 1, 0] := FY.Prev(i);
-  for i := 1 to Nb - Tau + 1 do FX[Na + i - 1, 0] := FU.Prev(i + Tau - UShift);
+  if FilteredEstimator then begin
+    for i := 1 to Na do FX[i - 1, 0] := FYf[i] - FYf[i + 1];
+    for i := 1 to Nb - Tau + 1 do FX[Na + i - 1, 0] := FDuf[i + Tau - UShift + XDelay];
+    FEpsilon := FYf[0] - FYf[1] - MatMult(FX.Transpose, FTheta)[0, 0];
+    FE.NewValue(FEpsilon);
+    FTuned := Abs(FEpsilon) < DeadBand;
+  end else begin
+    for i := 1 to Na do FX[i - 1, 0] := FY.Prev(i);
+    for i := 1 to Nb - Tau + 1 do FX[Na + i - 1, 0] := FU.Prev(i + Tau - UShift + XDelay);
 
-  FEpsilon := FY.Prev(0) - MatMult(FX.Transpose, FTheta)[0, 0];
-  FE.NewValue(FEpsilon);
+    FEpsilon := FY.Prev(0) - MatMult(FX.Transpose, FTheta)[0, 0];
+    FE.NewValue(FEpsilon);
 
-  // tuned while the error is under 1/DeadZone of the output (0.5 %)
-  FTuned := DeadZone * Abs(FEpsilon) < FY.Prev(0);
+    // tuned while the error is under 1/DeadZone of the output (0.5 %)
+    FTuned := DeadZone * Abs(FEpsilon) < FY.Prev(0);
+  end;
   if not FTuned then begin
     FTrace := 0;
     for i := 0 to NumParams - 1 do FTrace := FTrace + FD[i, 0];
     UDFactor;
     FTheta := FTheta + FL * FEpsilon;
   end;
-  result := MatMult(FX.Transpose, FTheta)[0, 0];
+  if FilteredEstimator then result := FY.Prev(0) - FEpsilon
+  else result := MatMult(FX.Transpose, FTheta)[0, 0];
 end;
 
 // A, B and C (the noise polynomial, 1 here) from theta, clipped.
@@ -621,8 +728,8 @@ begin
   A.Deg := Na;
   A.C[0, 0] := 1;
   for i := 1 to Na do A.C[0, i] := -FTheta[i - 1, 0];
-  B.Deg := Nb;
-  for i := Tau to Nb do B.C[0, i] := FTheta[Na + i - Tau, 0];   // B[0..Tau-1] = 0
+  B.Deg := Nb + XDelay;
+  for i := Tau to Nb do B.C[0, i + XDelay] := FTheta[Na + i - Tau, 0];   // B[0..Tau-1+XDelay] = 0
   C.Deg := 0;
   C.C[0, 0] := 1;
   PolyClip(A); PolyClip(B); PolyClip(C);
@@ -730,8 +837,13 @@ begin
   FR.NewValue(rt);
   FU.NewValue(ut);
 
-  if FNumSamples > Na then FModelOutput := Identify;
-  PredFilterUpdate;
+  if FilteredEstimator then begin
+    PredFilterUpdate;
+    if FNumSamples > Na + 2 then FModelOutput := Identify;
+  end else begin
+    if FNumSamples > Na then FModelOutput := Identify;
+    PredFilterUpdate;
+  end;
   if Law = clPredictive then begin
     if Abs(FL[0, 0]) > 0.2 then RandWalk;
     result := PredictiveOutput;
