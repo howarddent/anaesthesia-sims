@@ -233,6 +233,75 @@ unit uPKPDSim;
       and the rest sit 2 to 5 BIS units off for want of integral action.
       The predictive law has neither trouble (0.85). The tolerance is
       left at 0.
+    - MeasurementDelay lags the measurement (the BIS monitor's delay,
+      which the original and this port had left out; ModelBISDelay is
+      the Eleveld model's 15 + exp(0.0517 age) s: 16 s at birth, 21 at
+      35, 37 at 60, 52 at 70, 78 at 80) and the controller's ExtraDelay
+      allows for it. BIS to 50, 16 seeds of 4 hours, mean error; "auto"
+      is ExtraDelay = the delay rounded to pump cycles:
+                       no     pole placement     predictive, estimator
+                     delay    (model start)      as it is      frozen
+                             n = 0    auto     n = 0   auto   n = 0  auto
+        neonate       1.24    0.80    0.99     1.22    1.70   1.19   1.65
+        8 years       1.03    3.76    1.24     1.48    4.56   0.90   1.12
+        35 years      0.85    1.56    1.38     1.74    4.75   0.86   0.99
+        120 kg, 35    0.86    0.91    1.70     2.14    4.12   0.79   0.86
+        50 years      0.83    1.91    1.19     2.02    1.94   0.95   1.18
+        60 years      0.84    2.41    1.39     2.06    2.47   1.09   1.38
+        70 years      0.84    3.59    1.59     3.40    2.89   1.56   1.55
+        80 years      1.01   10.91    3.33     6.18    3.79   3.08   2.12
+      ("no delay" is the predictive law. "Frozen" is StartCovariance = 0,
+      --p0=0.) For pole placement the adjustment is what the textbook
+      says it is once the delay is three cycles or more - at 80 the
+      error falls from 10.9 to 3.3 - and uncertain below that, where the
+      delay is not a whole number of cycles. For the predictive law the
+      delay does its damage through the estimator: with the estimator as
+      it is the error doubles or worse, and allowing for the delay makes
+      it worse still up to 35 years; with the estimator frozen at the
+      patient's model the delay costs little up to 60 years (allowing
+      for it then lowers the overshoot but not the error) and is worth
+      allowing for at 80. Before PlausibleFactor was added the predictive
+      law with n = 2, 5 or 6 ran away in some runs (effect site to 34
+      mcg/ml): the two gain parameters had drifted to equal and opposite
+      values, which passes the test of the gain's sign and reverses the
+      first response. PlausibleFactor (5 then; now 10) stops
+      that; it does not make the drifting estimate a good one.
+      Neither the monitor delay nor ExtraDelay is on by default, and the
+      estimator's covariance is as before.
+    - SetVariability makes the simulated patient an individual: the
+      Eleveld model's log-normal random effects on V1, V2, V3, CL, Q2,
+      Q3, ke0 and Ce50 (EleveldEtaSD; the last two NOT CHECKED against
+      the paper), while the controller starts from the typical patient
+      of the same weight, age, height and sex. This is the test the
+      typical patient cannot give: there the patient IS the starting
+      model, and an estimator that learns nothing looks best.
+      BIS to 50, 4 hours, 200 individuals (35 y, 75 kg), predictive law;
+      error from 10 minutes, median / 90th centile / runs over 5:
+                                     no monitor delay    21 s monitor delay
+        estimator frozen (--p0=0)    1.02  3.40    8     1.18  4.40   15
+        original estimator           1.01  2.17    2     1.84  3.52    4
+        FilteredEstimator            0.48  0.95    0     0.68  1.41    0
+      and the pump's mean change of rate per cycle falls from 73 to 32
+      ml/h. So adaptation is needed (frozen fails 4 to 8 % of patients),
+      and the original estimator was the weak part. 100 individuals each
+      of a neonate, 8 years, 120 kg and 35 years with opioids: no run
+      over 5 with FilteredEstimator, delay or not, medians 0.46 to 1.06.
+      The typical 35-year-old: 0.45 (0.85 with the original estimator),
+      0.63 with the monitor delay (1.68). Effect-site control, 100
+      individuals: median error 0.152 against 0.161.
+      PlausibleFactor had to go from 5 to 10: an individual can be more
+      than 5 times the typical patient (ke0 especially), and at 5 the
+      controller refused the right model for two patients in 48.
+      What is not solved is the long monitor delay of old age (52 s at
+      70, 78 s at 80; 100 individuals, FilteredEstimator, median / runs
+      over 5): 70 years 2.55 / 7 with ExtraDelay 0, 1.78 / 6 with it set
+      to the delay, 1.00 / 3 with that and Horizon 24; 80 years 4.94 /
+      49, 1.71 / 2 and 1.06 / 2.
+      FilteredEstimator is far worse outside that arrangement: with pole
+      placement from the model every one of 100 runs was over 5 (median
+      35), and with the predictive law from the original guess 14 were.
+      So Estimator = esAuto uses it only for propofol with the Eleveld
+      model, the predictive law and the model start - the default there.
     - The Eleveld model's "with opioids" covariate is TM3Comp's Opiates
       argument, passed on by Create here.
     - The set point is Target1 for the first SwitchMinutes, Target2 for the
@@ -259,6 +328,9 @@ const
   ModelStartCovariance = 0.1;
   // and when the predictive law is in force (the note in the header)
   PredictiveStartCovariance = 1e-6;
+  // and how far, either way, an estimate's response may be from the
+  // model's before the predictive law will not use it
+  PlausibleGainFactor = 10;
   // pole placement tuned for propofol (Eleveld) under effect-site control
   TunedLambda = 0.995;
   TunedPole = 0.6;
@@ -268,6 +340,14 @@ const
   PredictivePoleCount = 3;
   // DefaultMaxRate: the pump's limit as a multiple of the steady rate
   MaxRateMultiple = 8;
+  // Standard deviations of the Eleveld model's log-normal random effects
+  // on V1, V2, V3, CL, Q2, Q3 (as tabulated by Wahlquist et al, Lund,
+  // 2024, from Eleveld et al, Br J Anaesth 2018;120:942) and on ke0 and
+  // Ce50 (square roots of 0.702 and 0.242 - NOT CHECKED against the
+  // paper, which could not be fetched; from memory of its table).
+  EleveldEtaSD: array[0..7] of Double =
+    (0.781, 0.752, 0.773, 0.515, 0.588, 0.457, 0.838, 0.492);
+  HistoryCount = 64;       // pump cycles of the controlled variable kept
   NoiseCount = 10000;
   NoiseHoldSeconds = 30;
 
@@ -276,6 +356,8 @@ type
   TModelSet = set of TModels;
 
   { TPKPDSim }
+
+  TEstimatorChoice = (esAuto, esOriginal, esFiltered);
 
   TPKPDSim = class
   private
@@ -288,6 +370,11 @@ type
     FVolume: Double;         // ml given
     FMeasured, FSetPoint: Double;
     FVariable: TControlledVar;
+    FPatient: TM3Comp;   // the simulated patient; FModel is the typical one
+    FPatientFactors: array[0..7] of Double;
+    FDrug: TDrugs; FModelKind: TModels; FWeight, FHeight, FAge: Double;
+    FSex: TSex; FOpiates: Boolean;
+    FHistory: array[0..HistoryCount - 1] of Double;   // true values, newest first
     procedure FillNoise(Seed: Integer);
     function CeForBIS(Target: Double): Double;
   public
@@ -302,6 +389,23 @@ type
     // For testing a model that is wrong for the patient: the gain (theta 5
     // and 6) of the model-derived start is multiplied by this (1).
     PriorGainFactor: Double;
+    // Seconds by which the measurement lags the patient (a BIS monitor's
+    // processing delay; ModelBISDelay is the Eleveld model's figure for
+    // the patient's age). 0, the default, is the original's none. The
+    // lagged value is interpolated between pump cycles.
+    MeasurementDelay: Double;
+    // The estimator's covariance at Reset; negative (the default) leaves
+    // the choice to Reset (1, ModelStartCovariance or
+    // PredictiveStartCovariance).
+    StartCovariance: Double;
+    // What the estimator fits (TRLSController.FilteredEstimator). esAuto,
+    // the default: the filtered increments for propofol with the Eleveld
+    // model when the law is predictive and the start is the patient's
+    // model - the one arrangement it has been shown to be better in (it
+    // is far worse with pole placement or from the original guess) - and
+    // the original's signals otherwise.
+    Estimator: TEstimatorChoice;
+    PlausibleOverride: Double;   // likewise for the controller's PlausibleFactor
     // Seed = 0 seeds the noise from the clock; any other value repeats.
     constructor Create(Drug: TDrugs; Model: TModels; Weight: Double;
       Height: Double; Age: Double; Sex: TSex; Variable: TControlledVar;
@@ -313,6 +417,14 @@ type
     // ml/h that holds an effect-site concentration at steady state
     function SteadyRate(Concentration: Double): Double;
     function DefaultMaxRate: Double;
+    // Makes the simulated patient an individual: the Eleveld model's
+    // random effects, drawn with Seed and scaled by PKScale and PDScale
+    // (1 = the published spread, 0 = the typical patient, the default).
+    // The controller's model-derived start and the pump limit stay those
+    // of the typical patient. Follow with Reset.
+    procedure SetVariability(PKScale, PDScale: Double; Seed: Integer);
+    function PatientFactor(i: Integer): Double;   // V1 V2 V3 CL Q2 Q3 ke0 Ce50
+    function ModelBISDelay: Double;   // s, 15 + exp(0.0517 age) for Eleveld
     // The controller's six parameters worked out from the patient model:
     // see the note in the header.
     procedure ModelTheta(out Theta: array of Double);
@@ -367,6 +479,8 @@ end;
 constructor TPKPDSim.Create(Drug: TDrugs; Model: TModels; Weight: Double;
   Height: Double; Age: Double; Sex: TSex; Variable: TControlledVar;
   Seed: Integer = 0; Opiates: Boolean = False);
+var
+  i: Integer;
 begin
   inherited Create;
   if (Variable = cvBIS) and (Drug <> Propofol) then
@@ -374,11 +488,20 @@ begin
   // whole years for the models that count in them, the fraction for Eleveld
   FModel := TM3Comp.Create(Drug, Model, Weight, Height,
     EnsureRange(Trunc(Age), Low(TAge), High(TAge)), Sex, Max(0, Age), Opiates);
+  FPatient := TM3Comp.Create(Drug, Model, Weight, Height,
+    EnsureRange(Trunc(Age), Low(TAge), High(TAge)), Sex, Max(0, Age), Opiates);
+  FDrug := Drug; FModelKind := Model; FWeight := Weight; FHeight := Height;
+  FAge := Age; FSex := Sex; FOpiates := Opiates;
+  for i := 0 to 7 do FPatientFactors[i] := 1;
   FCtrl := TRLSController.Create;
   FVariable := Variable;
   MaxRate := 1200;   // the original's; see DefaultMaxRate
   StartFromModel := (Drug = Propofol) and (Model = Eleveld);
   PriorGainFactor := 1;
+  MeasurementDelay := 0;
+  StartCovariance := -1;
+  PlausibleOverride := -1;
+  Estimator := esAuto;
   if Variable = cvBIS then begin
     Target1 := 50; Target2 := 100;
     SwitchMinutes := 5000 * Pi / 60;
@@ -402,6 +525,7 @@ end;
 destructor TPKPDSim.Destroy;
 begin
   FCtrl.Free;
+  FPatient.Free;
   FModel.Free;
   inherited Destroy;
 end;
@@ -426,10 +550,12 @@ begin
   FInfusion := 0;
   FVolume := 0;
   FMeasured := TrueValue;
+  for i := 0 to HistoryCount - 1 do FHistory[i] := FMeasured;
   FSetPoint := Target1;
   for i := 0 to NumParams - 1 do FCtrl.InitialTheta[i] := OriginalTheta[i];
   FCtrl.ScaledPivots := False;
   FCtrl.AlignedTiming := True;
+  FCtrl.PlausibleFactor := 0;
   FCtrl.InitialCovariance := 1;
   // more drug: more concentration, less BIS
   if FVariable = cvEffectSite then FCtrl.GainSign := 1 else FCtrl.GainSign := -1;
@@ -437,6 +563,7 @@ begin
     ModelTheta(Theta);
     for i := 0 to NumParams - 1 do FCtrl.InitialTheta[i] := Theta[i];
     FCtrl.ScaledPivots := True;
+    FCtrl.PlausibleFactor := PlausibleGainFactor;
     if FCtrl.Law = clPredictive then FCtrl.InitialCovariance := PredictiveStartCovariance
     else FCtrl.InitialCovariance := ModelStartCovariance;
     FCtrl.InitialTheta[Na] := FCtrl.InitialTheta[Na] * PriorGainFactor;
@@ -450,6 +577,15 @@ begin
       Gain := Concentration / 60 / (k10 * V1);
       FCtrl.InitialTheta[Na] := 0.64 * Gain;
     end;
+  case Estimator of
+    esOriginal: FCtrl.FilteredEstimator := False;
+    esFiltered: FCtrl.FilteredEstimator := True;
+  else
+    FCtrl.FilteredEstimator := (FDrug = Propofol) and (FModelKind = Eleveld) and
+      StartFromModel and (FCtrl.Law = clPredictive);
+  end;
+  if StartCovariance >= 0 then FCtrl.InitialCovariance := StartCovariance;
+  if PlausibleOverride >= 0 then FCtrl.PlausibleFactor := PlausibleOverride;
   FCtrl.Reset;
 end;
 
@@ -597,6 +733,51 @@ begin
   result := NiceCeil(MaxRateMultiple * SteadyRate(CeMax));
 end;
 
+procedure TPKPDSim.SetVariability(PKScale, PDScale: Double; Seed: Integer);
+var
+  i: Integer;
+  State: QWord;
+  Scale: Double;
+
+  // its own generator (splitmix64), so that the patient does not depend
+  // on the noise's seed and neighbouring seeds give unrelated patients
+  function Uniform: Double;
+  var
+    z: QWord;
+  begin
+    {$PUSH}{$Q-}{$R-}
+    State := State + QWord($9E3779B97F4A7C15);
+    z := State;
+    z := (z xor (z shr 30)) * QWord($BF58476D1CE4E5B9);
+    z := (z xor (z shr 27)) * QWord($94D049BB133111EB);
+    z := z xor (z shr 31);
+    {$POP}
+    result := ((z shr 11) + 0.5) / 9007199254740992.0;
+  end;
+
+begin
+  State := QWord(Int64(Seed));
+  for i := 0 to 7 do begin
+    if i < 6 then Scale := PKScale else Scale := PDScale;
+    FPatientFactors[i] := Exp(Scale * EleveldEtaSD[i] *
+      Sqrt(-2 * Ln(Uniform)) * Cos(2 * Pi * Uniform));
+  end;
+  FPatient.Free;
+  FPatient := TM3Comp.Create(FDrug, FModelKind, FWeight, FHeight,
+    EnsureRange(Trunc(FAge), Low(TAge), High(TAge)), FSex, Max(0, FAge), FOpiates);
+  FPatient.ScaleParameters(FPatientFactors);
+end;
+
+function TPKPDSim.PatientFactor(i: Integer): Double;
+begin
+  result := FPatientFactors[i];
+end;
+
+function TPKPDSim.ModelBISDelay: Double;
+begin
+  result := Calc_bis_delay(FModel.fAgeYears);
+end;
+
 function TPKPDSim.Cp: Double;
 begin
   result := FY[0, 0];
@@ -609,7 +790,7 @@ end;
 
 function TPKPDSim.BIS: Double;
 begin
-  result := FModel.BIS(Ce);
+  result := FPatient.BIS(Ce);
 end;
 
 function TPKPDSim.TrueValue: Double;
@@ -643,7 +824,8 @@ end;
 
 procedure TPKPDSim.Step;
 var
-  MassRate: Double;
+  MassRate, Lag: Double;
+  i: Integer;
 begin
   FTime := FTime + T_Pump;
   FVolume := FVolume + FInfusion / 60 * T_Pump / 60;
@@ -653,12 +835,16 @@ begin
   else
     FSetPoint := Target1;
 
-  FMeasured := TrueValue +
+  for i := HistoryCount - 1 downto 1 do FHistory[i] := FHistory[i - 1];
+  FHistory[0] := TrueValue;
+  Lag := EnsureRange(MeasurementDelay / T_Pump, 0, HistoryCount - 2);
+  i := Trunc(Lag);
+  FMeasured := FHistory[i] + (Lag - i) * (FHistory[i + 1] - FHistory[i]) +
     NoiseSD * FNoise[0, Round(FTime / NoiseHoldSeconds) mod NoiseCount];
 
   // mass per minute, over the cycle length Analytic_Single_Step multiplies by
-  MassRate := FInfusion / 60 * FModel.fModelParams.Concentration;
-  FY := FModel.Analytic_Single_Step(FY, MassRate / T_Pump, 0, T_Pump);
+  MassRate := FInfusion / 60 * FPatient.fModelParams.Concentration;
+  FY := FPatient.Analytic_Single_Step(FY, MassRate / T_Pump, 0, T_Pump);
 
   FInfusion := FCtrl.Update(FMeasured, FInfusion, FSetPoint);
   if FInfusion > MaxRate then FInfusion := MaxRate;

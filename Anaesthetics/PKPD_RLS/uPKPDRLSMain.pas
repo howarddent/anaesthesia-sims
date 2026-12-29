@@ -44,6 +44,15 @@ unit uPKPDRLSMain;
     "Control law" is the original's pole placement or the multi-step
     predictive law of uRLSControl.pas, which "Horizon" and "Move weight"
     belong to; choosing it starts a new run from the patient's model.
+    "Variability" makes the simulated patient an individual, not the
+    model's typical patient (TPKPDSim.SetVariability; "Individual number"
+    picks which), while the controller still starts from the typical one.
+    "Estimator fits" chooses what the model is fitted to
+    (TRLSController.FilteredEstimator; "Automatic" is TPKPDSim's esAuto).
+    "Monitor delay" lags the measurement behind the patient (a BIS
+    monitor's processing; the Eleveld model's figure is 15 + exp(0.0517
+    age) seconds) and "Model delay" tells the controller how many pump
+    cycles of it to allow for (TRLSController.ExtraDelay).
     "Cancel tolerance" belongs to pole placement: above 0 it cancels a
     pole of the estimated model against its zero when they are that close
     (TRLSController.CancelTolerance).
@@ -71,7 +80,7 @@ unit uPKPDRLSMain;
     Command line: --snapshot=<prefix> runs --minutes (default 120) of the
     simulation at once, saves <prefix>_patient.png, _pump.png, _bolus.png
     and _symbols.png, prints the status text and exits. --drug=, --model=,
-    --var=bis|ce, --lambda=, --pole=, --poles=, --law=pp|gpp, --horizon=, --moveweight=, --weight=, --height=, --age=, --opioids=0|1, --cancel=,
+    --var=bis|ce, --lambda=, --pole=, --poles=, --law=pp|gpp, --horizon=, --moveweight=, --weight=, --height=, --age=, --opioids=0|1, --cancel=, --measdelay=model|seconds, --pkvar=, --patient=, --est=auto|orig|filt, --delay=auto|cycles,
     --start=model|original, --scroll=0|1|2 (the
     time axis choice) and --seed= choose
     the run (seed 0, the default with no
@@ -106,10 +115,10 @@ type
     procedure Timer1Timer(Sender: TObject);
     procedure pnlPlotsResize(Sender: TObject);
   private
-    cbDrug, cbModel, cbSex, cbVariable, cbScroll, cbStart, cbLaw: TComboBox;
-    seSpeed, sePoles, seHorizon: TSpinEdit;
+    cbDrug, cbModel, cbSex, cbVariable, cbScroll, cbStart, cbLaw, cbEstimator: TComboBox;
+    seSpeed, sePoles, seHorizon, seDelay, sePatient: TSpinEdit;
     fseWeight, fseAge, fseHeight, fseTarget1, fseTarget2, fseSwitch, fseNoise, fseMaxRate,
-      fsePole, fseLambda, fseMoveWeight, fseCancel, fseBolus: TFloatSpinEdit;
+      fsePole, fseLambda, fseMoveWeight, fseCancel, fseMeasDelay, fseVariability, fseBolus: TFloatSpinEdit;
     btnStart, btnReset, btnBolus: TButton;
     chkOpioids: TCheckBox;
     Memo1: TMemo;
@@ -119,6 +128,7 @@ type
     FSeed: Integer;
     FNextY: Integer;
     FSnapshot: string;
+    FDelayOptDone: Boolean;
     function AddLabel(const ACaption: string): TLabel;
     function AddCombo(const ACaption: string; AOnChange: TNotifyEvent): TComboBox;
     function AddSpin(const ACaption: string; AMin, AMax, AValue: Integer;
@@ -317,6 +327,12 @@ begin
   chkOpioids.Checked := Opt('opioids', '0') = '1';
   chkOpioids.OnChange := @RunChanged;
   Inc(FNextY, RowH);
+  // 0: the model's typical patient; 1: an individual drawn with the
+  // model's published spread (TPKPDSim.SetVariability)
+  fseVariability := AddFloat('Variability (x model)', 0, 2, 0, 0.25, 2, @RunChanged);
+  fseVariability.Value := EnsureRange(StrToFloatDef(Opt('pkvar', ''), 0), 0, 2);
+  sePatient := AddSpin('Individual number', 1, 100000, 1, @RunChanged);
+  sePatient.Value := EnsureRange(StrToIntDef(Opt('patient', ''), 1), 1, 100000);
   fseWeight.Value := EnsureRange(StrToFloatDef(Opt('weight', ''), 75), 0.5, 300);
   fseHeight.Value := EnsureRange(StrToFloatDef(Opt('height', ''), 1.75), 0.3, 2.5);
   fseAge.Value := EnsureRange(StrToFloatDef(Opt('age', ''), 35), 0, 110);
@@ -341,6 +357,15 @@ begin
   fseMoveWeight.Value := EnsureRange(StrToFloatDef(Opt('moveweight', ''), 0.03), 0, 100);
   fseCancel := AddFloat('Cancel tolerance', 0, 1, 0, 0.01, 3, @SettingChanged);
   fseCancel.Value := EnsureRange(StrToFloatDef(Opt('cancel', ''), 0), 0, 1);
+  fseMeasDelay := AddFloat('Monitor delay (s)', 0, 300, 0, 5, 1, @SettingChanged);
+  seDelay := AddSpin('Model delay (cycles)', 0, MaxExtraDelay, 0, @SettingChanged);
+  cbEstimator := AddCombo('Estimator fits', @RunChanged);
+  cbEstimator.Items.Add('Automatic');
+  cbEstimator.Items.Add('Signals (original)');
+  cbEstimator.Items.Add('Filtered increments');
+  if SameText(Opt('est', ''), 'filt') then cbEstimator.ItemIndex := 2
+  else if SameText(Opt('est', ''), 'orig') then cbEstimator.ItemIndex := 1
+  else cbEstimator.ItemIndex := 0;
   cbStart := AddCombo('Estimator start', @RunChanged);
   cbStart.Items.Add('Original guess');
   cbStart.Items.Add('Patient model');
@@ -650,6 +675,9 @@ begin
   FSim.Controller.Horizon := seHorizon.Value;
   FSim.Controller.ControlWeight := fseMoveWeight.Value;
   FSim.Controller.CancelTolerance := fseCancel.Value;
+  FSim.MeasurementDelay := fseMeasDelay.Value;
+  FSim.Estimator := TEstimatorChoice(cbEstimator.ItemIndex);
+  FSim.Controller.ExtraDelay := seDelay.Value;
 end;
 
 // A new patient, model and controller from the controls, and empty charts.
@@ -676,9 +704,22 @@ begin
     end;
   end;
   Old.Free;
+  if fseVariability.Value > 0 then
+    FSim.SetVariability(fseVariability.Value, fseVariability.Value, sePatient.Value);
   if fseBolus.Value = 0 then
     // enough to take the plasma to three times the target at once
     fseBolus.Value := 3 * fseTarget1.Value * FSim.Model.fModelParams.V1;
+  // --measdelay=model and --delay=auto need the patient, so are read here
+  if SameText(Opt('measdelay', ''), 'model') and not FDelayOptDone then
+    fseMeasDelay.Value := Min(300, FSim.ModelBISDelay)
+  else if not FDelayOptDone then
+    fseMeasDelay.Value := EnsureRange(StrToFloatDef(Opt('measdelay', ''), 0), 0, 300);
+  if not FDelayOptDone then begin
+    if SameText(Opt('delay', ''), 'auto') then
+      seDelay.Value := Min(MaxExtraDelay, Round(fseMeasDelay.Value / T_Pump))
+    else seDelay.Value := EnsureRange(StrToIntDef(Opt('delay', ''), 0), 0, MaxExtraDelay);
+    FDelayOptDone := True;
+  end;
   ApplySettings;
   if fseMaxRate.Value = 0 then
     // eight times what holds the deepest target (TPKPDSim.DefaultMaxRate)

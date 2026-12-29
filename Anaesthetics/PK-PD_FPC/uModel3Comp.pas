@@ -149,6 +149,8 @@ Type
     function Bristol_12_9_6_Infusion(weight : double; TotalTime, Interval : Double;
       ExtraBolus: Double = 0): TVMobj;
     function BIS(Ce :Double):Double;
+    procedure BuildMatrices;
+    procedure ScaleParameters(const F: array of Double);
   published
     property pCe50 : Double read read_Ce50;
   end;
@@ -766,8 +768,6 @@ constructor TM3Comp.Create(Drug: TDrugs; Model: Tmodels; Actual_Weight:Double; H
   Age: TAge; Sex: TSex; AgeYears: Double = -1; Opiates: Boolean = False);
 var
   AgeD : Double;
-  EigValsZ, EigVecsZ : TVMobjZ;
-  Ones4R : TVMobj;
 begin
    if AgeYears >= 0 then AgeD := AgeYears else AgeD := Age;
    fAgeYears := AgeD;
@@ -1171,6 +1171,18 @@ begin
        end; {Etomidate models}
      end; {case drug}
    end;
+   fmodelParams.Ce50 := calc_Ce50(AgeD);
+   BuildMatrices;
+end;
+
+// The matrix of first differentials, its eigen-decomposition and the
+// one-pump-cycle transition matrices, from the rate constants as they
+// stand. Called by Create, and again by ScaleParameters.
+procedure TM3Comp.BuildMatrices;
+var
+  EigValsZ, EigVecsZ : TVMobjZ;
+  Ones4R : TVMobj;
+begin
 // Create Matrix for evaluation of first differentials. Can be used by
 // either analytic or numerical methods to solve system.
    with fmodelParams do begin
@@ -1180,7 +1192,6 @@ begin
                                           k13,   0,-k31,   0,
                                           ke0,   0,   0,-ke0]);
 
-       Ce50 := calc_Ce50(AgeD);
 // Compute eigenvalues and eigenvectors of matrix for analytic solution.
 // EigDecompose (newVMComplex.pas) always returns complex results (a real
 // nonsymmetric matrix can have complex eigenvalues in general); this
@@ -1201,6 +1212,32 @@ begin
        X := CopyObj(W);
        W := MatMult((X-I),A_inv);
    end;
+end;
+
+// Makes this an individual rather than the typical patient: multiplies
+// V1, V2, V3, the elimination clearance, the two inter-compartmental
+// clearances, ke0 and Ce50 by the eight factors given, in that order,
+// and rebuilds the matrices. (Done on the rate constants, so it serves
+// the models that are given as rate constants too.)
+procedure TM3Comp.ScaleParameters(const F: array of Double);
+begin
+  if Length(F) <> 8 then raise Exception.Create('ScaleParameters wants 8 factors');
+  with fmodelParams do begin
+    k10 := k10 * F[3] / F[0];
+    k12 := k12 * F[4] / F[0];
+    k21 := k21 * F[4] / F[1];
+    k13 := k13 * F[5] / F[0];
+    k31 := k31 * F[5] / F[2];
+    V1 := V1 * F[0];
+    V2 := V2 * F[1];
+    V3 := V3 * F[2];
+    Cl1 := Cl1 * F[3];
+    Cl2 := Cl2 * F[4];
+    Cl3 := Cl3 * F[5];
+    ke0 := ke0 * F[6];
+    Ce50 := Ce50 * F[7];
+  end;
+  BuildMatrices;
 end;
 
 

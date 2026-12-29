@@ -26,7 +26,7 @@ program pkpdrlsrun;
         [--height=1.75] [--age=35] [--sex=M] [--var=bis|ce] [--target=50]
         [--target2=100] [--switch=261.8] [--noise=1] [--maxrate=]
         [--lambda=0.999] [--pole=0.7] [--poles=1] [--start=model|original]
-        [--opioids=0|1] [--priorgain=1] [--cancel=0] [--law=pp|gpp] [--horizon=12] [--nu=1] [--moveweight=0.03]
+        [--opioids=0|1] [--priorgain=1] [--p0=] [--pkvar=0] [--pdvar=0] [--patient=1] [--est=auto|orig|filt] [--plaus=] [--cancel=0] [--measdelay=0|model|seconds] [--delay=0|auto|samples] [--law=pp|gpp] [--horizon=12] [--nu=1] [--moveweight=0.03]
         [--minutes=120] [--every=5] [--seed=1]
     --lambda is the estimator's forgetting factor, --pole the closed-loop
     pole and --poles how many closed-loop poles are put there (the rest are
@@ -117,12 +117,29 @@ begin
     if SameText(Opt('law', ''), 'gpp') then Sim.Controller.Law := clPredictive
     else if SameText(Opt('law', ''), 'pp') then Sim.Controller.Law := clPolePlacement;
     Sim.PriorGainFactor := OptF('priorgain', 1);
+    Sim.StartCovariance := OptF('p0', -1);
+    if SameText(Opt('est', ''), 'filt') then Sim.Estimator := esFiltered
+    else if SameText(Opt('est', ''), 'orig') then Sim.Estimator := esOriginal;
+    Sim.Controller.DeadBand := OptF('deadband', 0);
+    Sim.Controller.CovarianceBScale := OptF('p0b', 1);
+    Sim.PlausibleOverride := OptF('plaus', -1);
     Sim.Controller.CancelTolerance := OptF('cancel', 0);
+    if SameText(Opt('measdelay', ''), 'model') then Sim.MeasurementDelay := Sim.ModelBISDelay
+    else Sim.MeasurementDelay := OptF('measdelay', 0);
+    if SameText(Opt('delay', ''), 'auto') then
+      Sim.Controller.ExtraDelay := Round(Sim.MeasurementDelay / T_Pump)
+    else Sim.Controller.ExtraDelay := Round(OptF('delay', 0));
     Sim.Controller.Horizon := Round(OptF('horizon', Sim.Controller.Horizon));
     Sim.Controller.ControlHorizon := Round(OptF('nu', Sim.Controller.ControlHorizon));
     Sim.Controller.ControlWeight := OptF('moveweight', Sim.Controller.ControlWeight);
     if SameText(Opt('start', ''), 'model') then Sim.StartFromModel := True
     else if SameText(Opt('start', ''), 'original') then Sim.StartFromModel := False;
+    if (OptF('pkvar', 0) <> 0) or (OptF('pdvar', 0) <> 0) then begin
+      Sim.SetVariability(OptF('pkvar', 0), OptF('pdvar', 0), Round(OptF('patient', 1)));
+      Write('patient factors (V1 V2 V3 CL Q2 Q3 ke0 Ce50):');
+      for i := 0 to 7 do Write(Format(' %.2f', [Sim.PatientFactor(i)]));
+      WriteLn;
+    end;
     Sim.Reset;
     Steps := Round(OptF('minutes', 120) * 60 / T_Pump);
     Every := Max(1, Round(OptF('every', 5) * 60 / T_Pump));
@@ -134,6 +151,9 @@ begin
       WriteLn(Format('V1 %.4g V2 %.4g V3 %.4g l; k10 %.4g k12 %.4g k13 %.4g k21 %.4g k31 %.4g ke0 %.4g /min',
         [V1, V2, V3, k10, k12, k13, k21, k31, ke0]));
     WriteLn(Format('pump limit %.4g ml/h', [Sim.MaxRate]));
+    if (Sim.MeasurementDelay > 0) or (Sim.Controller.ExtraDelay > 0) then
+      WriteLn(Format('measurement delay %.1f s; controller allows %d extra samples',
+        [Sim.MeasurementDelay, Sim.Controller.ExtraDelay]));
     Write('theta at start:');
     for i := 0 to NumParams - 1 do Write(Format(' %.6g', [Sim.Controller.Theta[i]]));
     WriteLn;
