@@ -338,6 +338,78 @@ unit uPKPDSim;
       model does not (0 of 100), so it is what is not yet known about the
       patient when the first dose is given, not the law. Holding the
       estimate still for the first 5 or 10 minutes did not help.
+    - The induction overshoot just described is reduced by two things.
+      CautiousGain: the predictive law's starting model is given twice
+      the typical patient's response to the drug (CautiousStartGain), so
+      the first dose is one a sensitive patient can take, and the
+      estimator brings the figure back as the BIS answers. And NiceCeil,
+      which rounded the pump limit up to 1, 2 or 5, now has finer steps:
+      8 times the steady rate is just over 200 ml/h at 70 years, which
+      made the limit 500 there against 200 at 75 (now 250; 300 at 35,
+      was 500 - this changes the default limit for every drug).
+      200 individuals, with the monitor delay at 70 and 80; how many
+      pass below a BIS of 35 in the first 20 minutes, the lowest, and
+      minutes to a BIS of 60 (median / 90th centile / slowest):
+                        before                    after
+        35 y, no delay   3  28   4.5  6.5  25.5    0  36   6    9    41.5
+        70 y, 52 s      25  15   4.5  6.5  20      3  31   6    8.5  37.5
+        80 y, 78 s      22  11   5.5  9    44      2  28   6.5  9.5  45
+      The error after induction is unchanged (medians 0.33 to 0.42). The
+      price is about a minute and a half on the median induction, and the
+      most resistant individual in 200 takes much longer at 35 and 70,
+      which is the lower pump limit (26 and 20.5 min with the limit put
+      back to 500, when 3 and 17 pass below 35).
+      Tried and not kept: a set point ramped down over 3 to 12 minutes
+      (InductionRampMinutes, --ramp=; it works, but slows everybody by
+      the length of the ramp - 5 minutes gives 1 below 35 at 80 for a
+      median 7.5 minutes to 60); a lower pump limit alone (the resistant
+      then never get there); a looser estimator at the start (more
+      overshoot, not less).
+      The b's starting covariance is now scaled by the square of the
+      model's b (CovarianceBScale, ReferenceB): with one figure for all,
+      a neonate's b, far larger per ml/h, could hardly move, and the
+      doubled starting gain was not unlearnt (median error 0.65, back to
+      0.39 with the scaling).
+    - Induction by the controller alone, as above, takes five or six
+      minutes to a BIS of 60, which is too slow to be of practical use.
+      InductionSeconds has the pump give an induction dose first, at a
+      steady rate over 45 (fast), 60 (medium) or 90 s (slow), and the
+      controller takes over from there. The dose is the bolus that takes
+      the typical patient's effect site just to the target
+      (calc_eff_init_bolus: 137.5 mg at 35 years and 75 kg, 91 mg at 80,
+      11.7 mg for the neonate), held to InductionMaxRate (1200 ml/h); the
+      rest of it is not given once the measurement is a quarter of the
+      way to the target (InductionStopFraction), and under BIS control
+      the pump is off while the BIS reads more than 10 below its target
+      (DeepLockout). Medium is the default for propofol with the Eleveld
+      model. The times are the dose's, not the patient's: the BIS cannot
+      follow in 45 s, the effect site lagging the plasma by minutes
+      (ke0 0.14 /min) - a typical patient given three times the dose at
+      the pump's limit still takes about 70 s to a BIS of 60.
+      100 individuals; seconds to a BIS of 60 (median, 90th centile), how
+      many pass below a BIS of 35 and of 25 in the first 20 minutes:
+                          controller    fast         medium       slow
+        35 y, no delay    342 522 0 0   108 402 32 19  132 408 26 11  192 432 14 5
+        neonate           432 618 0 0   120 378 29 12  132 390 21 5   168 432 8 0
+        8 years           330 540 0 0   120 390 31 17  120 402 25 8   180 420 13 4
+        120 kg            342 540 0 0   120 390 24 12  120 390 24 10  180 408 14 6
+        70 y, 52 s delay  330 498 3 0   120 390 34 19  120 402 33 19  138 420 34 19
+        80 y, 78 s delay  378 552 2 0   132 450 33 19  132 438 32 19  150 438 34 18
+      The overshoot is the price of a dose chosen before anything is
+      known of the patient: a third of individuals pass below 35, and
+      those that go deepest are the ones whose effect site is fast and
+      sensitive (ke0 three times typical or more) - which rests on the
+      two spreads in EleveldEtaSD that are NOT CHECKED. Slow, with the
+      early stop, halves it where the monitor is quick enough to see the
+      response before the dose is all in, and does nothing behind the
+      long delay of old age. Half the dose gives 14 below 35 and a median
+      of 4 minutes. Control after induction is unchanged (median error
+      0.33 to 0.41), and so is effect-site control (0.152).
+      Found on the way: the predictive law never saw the first rate of a
+      run as a move (its filtered history started after it), so the end
+      of an induction dose looked like a fall from a steady rate and the
+      pump ran at its limit for minutes afterwards. Corrected in
+      TRLSController.PredFilterUpdate.
     - The Eleveld model's "with opioids" covariate is TM3Comp's Opiates
       argument, passed on by Create here.
     - The set point is Target1 for the first SwitchMinutes, Target2 for the
@@ -378,6 +450,18 @@ const
   // (the note on old age in the header)
   PredictiveBISPole = 0.85;
   PredictiveBISHorizon = 36;
+  // and its starting model is given this many times the typical
+  // patient's response to the drug, so that the first dose is one a
+  // sensitive patient can take; the estimator brings it back
+  CautiousStartGain = 2;
+  // the induction dose's delivery times, seconds
+  InductionFast = 45;
+  InductionMedium = 60;
+  InductionSlow = 90;
+  DefaultInductionStop = 0.25;
+  DefaultDeepLockout = 10;
+  // b1 of the typical 35-year-old, 75 kg, 1.75 m man's model, BIS control
+  ReferenceB = 0.000761;
   // DefaultMaxRate: the pump's limit as a multiple of the steady rate
   MaxRateMultiple = 8;
   // Standard deviations of the Eleveld model's log-normal random effects
@@ -410,6 +494,9 @@ type
     FVolume: Double;         // ml given
     FMeasured, FSetPoint: Double;
     FVariable: TControlledVar;
+    FRestValue: Double;
+    FInductionLeft: Double;   // ml of the induction dose still to give
+    FInductionGiven: Double;  // ml of it given
     FPatient: TM3Comp;   // the simulated patient; FModel is the typical one
     FPatientFactors: array[0..7] of Double;
     FDrug: TDrugs; FModelKind: TModels; FWeight, FHeight, FAge: Double;
@@ -429,6 +516,12 @@ type
     // For testing a model that is wrong for the patient: the gain (theta 5
     // and 6) of the model-derived start is multiplied by this (1).
     PriorGainFactor: Double;
+    // The predictive law's starting model is given this many times the
+    // response of the patient's model (CautiousStartGain for propofol
+    // with the Eleveld model under BIS control, 1 otherwise): a first
+    // dose a sensitive patient can take. See the header.
+    CautiousGain: Double;
+    BCovarianceFactor: Double;   // multiplies the b's starting covariance (1)
     // Seconds by which the measurement lags the patient (a BIS monitor's
     // processing delay; ModelBISDelay is the Eleveld model's figure for
     // the patient's age). 0, the default, is the original's none. The
@@ -449,6 +542,26 @@ type
     // individual's own model, which no controller could know - the mark
     // an estimator is to be judged against.
     OracleStart: Boolean;
+    // Minutes over which the set point is brought from the resting value
+    // to Target1 at the start of a run (0: at once).
+    InductionRampMinutes: Double;
+    // An induction dose given by the pump at a steady rate over
+    // InductionSeconds from the start of a run, whatever the controller
+    // asks for meanwhile and whatever MaxRate is (0 seconds, the
+    // default: none; the controller inducts). InductionDose is the dose,
+    // in the drug's units of mass (mg for propofol); 0 has it worked out
+    // as InductionDoseFactor times the bolus that takes the typical
+    // patient's effect site just to the target (TM3Comp's
+    // calc_eff_init_bolus). The rate is held to InductionMaxRate ml/h,
+    // the dose then taking longer.
+    InductionSeconds: Double;
+    InductionDose: Double;
+    InductionDoseFactor: Double;
+    InductionMaxRate: Double;
+    // the estimator is held still for the dose and this long after it
+    InductionHoldMinutes: Double;
+    InductionStopFraction: Double;
+    DeepLockout: Double;   // BIS units; 0: none
     PlausibleOverride: Double;   // likewise for the controller's PlausibleFactor
     // Seed = 0 seeds the noise from the clock; any other value repeats.
     constructor Create(Drug: TDrugs; Model: TModels; Weight: Double;
@@ -468,6 +581,9 @@ type
     // of the typical patient. Follow with Reset.
     procedure SetVariability(PKScale, PDScale: Double; Seed: Integer);
     function PatientFactor(i: Integer): Double;   // V1 V2 V3 CL Q2 Q3 ke0 Ce50
+    function InductionDoseInUse: Double;
+    function InductionGiven: Double;   // mass of the induction dose given so far
+    function InductionCycleRate: Double;
     function ModelBISDelay: Double;   // s, 15 + exp(0.0517 age) for Eleveld
     // The controller's six parameters worked out from the patient model:
     // see the note in the header.
@@ -542,11 +658,24 @@ begin
   MaxRate := 1200;   // the original's; see DefaultMaxRate
   StartFromModel := (Drug = Propofol) and (Model = Eleveld);
   PriorGainFactor := 1;
+  CautiousGain := 1;
+  BCovarianceFactor := 1;
   MeasurementDelay := 0;
   StartCovariance := -1;
   PlausibleOverride := -1;
   Estimator := esAuto;
   OracleStart := False;
+  InductionRampMinutes := 0;
+  InductionSeconds := 0;
+  InductionDose := 0;
+  InductionDoseFactor := 1;
+  InductionMaxRate := 1200;
+  InductionHoldMinutes := 0;
+  InductionStopFraction := DefaultInductionStop;
+  DeepLockout := 0;
+  if Variable = cvBIS then DeepLockout := DefaultDeepLockout;
+  // an induction dose by default where it has been measured
+  if (Drug = Propofol) and (Model = Eleveld) then InductionSeconds := InductionMedium;
   if Variable = cvBIS then begin
     Target1 := 50; Target2 := 100;
     SwitchMinutes := 5000 * Pi / 60;
@@ -565,6 +694,7 @@ begin
     if Variable = cvBIS then begin
       FCtrl.Pole := PredictiveBISPole;
       FCtrl.Horizon := PredictiveBISHorizon;
+      CautiousGain := CautiousStartGain;
     end;
   end;
   FillNoise(Seed);
@@ -600,6 +730,7 @@ begin
   FInfusion := 0;
   FVolume := 0;
   FMeasured := TrueValue;
+  FRestValue := FMeasured;
   for i := 0 to HistoryCount - 1 do FHistory[i] := FMeasured;
   FSetPoint := Target1;
   for i := 0 to NumParams - 1 do FCtrl.InitialTheta[i] := OriginalTheta[i];
@@ -607,6 +738,7 @@ begin
   FCtrl.AlignedTiming := True;
   FCtrl.PlausibleFactor := 0;
   FCtrl.InitialCovariance := 1;
+  FCtrl.CovarianceBScale := BCovarianceFactor;
   // more drug: more concentration, less BIS
   if FVariable = cvEffectSite then FCtrl.GainSign := 1 else FCtrl.GainSign := -1;
   if StartFromModel then begin
@@ -620,8 +752,16 @@ begin
     FCtrl.PlausibleFactor := PlausibleGainFactor;
     if FCtrl.Law = clPredictive then FCtrl.InitialCovariance := PredictiveStartCovariance
     else FCtrl.InitialCovariance := ModelStartCovariance;
-    FCtrl.InitialTheta[Na] := FCtrl.InitialTheta[Na] * PriorGainFactor;
-    FCtrl.InitialTheta[Na + 1] := FCtrl.InitialTheta[Na + 1] * PriorGainFactor;
+    // the b's are in BIS (or concentration) per ml/h, far larger for a
+    // neonate than an adult: their covariance is kept in proportion (1
+    // for the typical 35-year-old of 75 kg under BIS control)
+    FCtrl.CovarianceBScale := BCovarianceFactor;
+    if (FVariable = cvBIS) and (FCtrl.Law = clPredictive) then
+      FCtrl.CovarianceBScale := BCovarianceFactor * Sqr(Theta[Na] / ReferenceB);
+    Gain := PriorGainFactor;
+    if FCtrl.Law = clPredictive then Gain := Gain * CautiousGain;
+    FCtrl.InitialTheta[Na] := FCtrl.InitialTheta[Na] * Gain;
+    FCtrl.InitialTheta[Na + 1] := FCtrl.InitialTheta[Na + 1] * Gain;
     if Theta[Na] < 0 then FCtrl.GainSign := -1 else FCtrl.GainSign := 1;
   end
   else if FVariable = cvEffectSite then
@@ -640,7 +780,16 @@ begin
   end;
   if StartCovariance >= 0 then FCtrl.InitialCovariance := StartCovariance;
   if PlausibleOverride >= 0 then FCtrl.PlausibleFactor := PlausibleOverride;
+  FCtrl.HoldSamples := 0;
+  if InductionSeconds > 0 then
+    FCtrl.HoldSamples := Round((InductionSeconds + InductionHoldMinutes * 60) / T_Pump);
   FCtrl.Reset;
+  FInductionLeft := 0;
+  FInductionGiven := 0;
+  if InductionSeconds > 0 then begin
+    FInductionLeft := InductionDoseInUse / FModel.fModelParams.Concentration;
+    FInfusion := InductionCycleRate;
+  end;
 end;
 
 // The effect-site concentration at which the model's BIS is Target, by
@@ -759,15 +908,19 @@ end;
 
 // The smallest of 1, 2, 5 x 10^n that is not below x.
 function NiceCeil(x: Double): Double;
+const
+  // (1, 2, 5 until 2026-12-29: 8 times the steady rate is just over 200
+  // ml/h at 70 years, and the limit jumped from 200 to 500 there)
+  Steps: array[0..8] of Double = (1, 1.5, 2, 2.5, 3, 4, 5, 6, 8);
 var
   p: Double;
+  i: Integer;
 begin
   if x <= 0 then begin result := 1; Exit; end;
   p := Power(10, Floor(Log10(x)));
-  if x <= p then result := p
-  else if x <= 2 * p then result := 2 * p
-  else if x <= 5 * p then result := 5 * p
-  else result := 10 * p;
+  result := 10 * p;
+  for i := High(Steps) downto Low(Steps) do
+    if x <= Steps[i] * p then result := Steps[i] * p;
 end;
 
 // A pump limit to suit the patient and the set points as they stand:
@@ -825,6 +978,38 @@ end;
 function TPKPDSim.PatientFactor(i: Integer): Double;
 begin
   result := FPatientFactors[i];
+end;
+
+function TPKPDSim.InductionGiven: Double;
+begin
+  result := FInductionGiven * FModel.fModelParams.Concentration;
+end;
+
+function TPKPDSim.InductionDoseInUse: Double;
+var
+  CeT: Double;
+begin
+  result := InductionDose;
+  if result > 0 then Exit;
+  if FVariable = cvBIS then CeT := CeForBIS(Target1) else CeT := Target1;
+  result := InductionDoseFactor * FModel.calc_eff_init_bolus(CeT);
+end;
+
+// The rate for the cycle starting at FTime that keeps the induction dose
+// on its schedule, and takes that cycle's share off what is left.
+function TPKPDSim.InductionCycleRate: Double;
+var
+  Total, Vol, From, Till: Double;
+begin
+  Total := InductionDoseInUse / FModel.fModelParams.Concentration;
+  From := Min(FTime, InductionSeconds);
+  Till := Min(FTime + T_Pump, InductionSeconds);
+  Vol := Total * (Till - From) / InductionSeconds;
+  if FTime + T_Pump >= InductionSeconds then Vol := FInductionLeft;   // the last of it
+  Vol := Min(Min(Vol, FInductionLeft), InductionMaxRate * T_Pump / 3600);
+  FInductionLeft := FInductionLeft - Vol;
+  FInductionGiven := FInductionGiven + Vol;
+  result := Vol * 3600 / T_Pump;
 end;
 
 function TPKPDSim.ModelBISDelay: Double;
@@ -888,6 +1073,10 @@ begin
     FSetPoint := Target2
   else
     FSetPoint := Target1;
+  // induction: the set point comes down from the resting value
+  if (InductionRampMinutes > 0) and (FTime < InductionRampMinutes * 60) and
+     (FSetPoint = Target1) then
+    FSetPoint := FRestValue + (Target1 - FRestValue) * FTime / (InductionRampMinutes * 60);
 
   for i := HistoryCount - 1 downto 1 do FHistory[i] := FHistory[i - 1];
   FHistory[0] := TrueValue;
@@ -902,6 +1091,19 @@ begin
 
   FInfusion := FCtrl.Update(FMeasured, FInfusion, FSetPoint);
   if FInfusion > MaxRate then FInfusion := MaxRate;
+  // the rest of the induction dose is not given once the measurement has
+  // come InductionStopFraction of the way from rest to the target
+  if (FInductionLeft > 1e-9) and (InductionStopFraction > 0) and
+     ((FMeasured - FRestValue) * (Target1 - FRestValue) > 0) and
+     (Abs(FMeasured - FRestValue) >= InductionStopFraction * Abs(Target1 - FRestValue)) then
+    FInductionLeft := 0;
+  if FInductionLeft > 1e-9 then FInfusion := InductionCycleRate;
+  // BIS control: the pump is off while the BIS reads more than
+  // DeepLockout below its target, whatever the controller would give
+  if (FVariable = cvBIS) and (DeepLockout > 0) and (FMeasured < FSetPoint - DeepLockout) then begin
+    FInfusion := 0;
+    FInductionLeft := 0;
+  end;
 end;
 
 end.
