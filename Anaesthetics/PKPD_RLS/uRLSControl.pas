@@ -86,6 +86,7 @@ unit uRLSControl;
       open-loop delay, the model's numerator multiplied by q^-n. The loop
       as it stands has two samples of delay and the model two (B starts at
       q^-1 and the design is for q^-1.B); ExtraDelay adds n to both laws.
+      (MaxExtraDelay is 16: the monitor's 120 s at 90 years is 12.)
       PlausibleFactor, also new, is described at its declaration. Both
       are measured in uPKPDSim.pas.
     - FilteredEstimator is new and off unless asked for. The original fits
@@ -152,12 +153,12 @@ const
   // the original's Nd = -1 and Nc = 0 (no noise polynomial) leave
   // NumParams = Na+Nb-Tau+Nc+Nd+2
   NumParams = Na + Nb - Tau + 1;
-  MaxStore = 16;
-  MaxOrder = 18;
-  PredHist = 16;       // samples of filtered history the predictive law keeps
+  MaxStore = 24;
+  MaxOrder = 26;
+  PredHist = 24;       // samples of filtered history the predictive law keeps
   MaxHorizon = 360;    // an hour of pump cycles
   MaxControlHorizon = 6;
-  MaxExtraDelay = 10;
+  MaxExtraDelay = 16;
 
 type
   // The last MaxStore+1 values of a signal: Prev(0) is the newest.

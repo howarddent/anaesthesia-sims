@@ -302,6 +302,42 @@ unit uPKPDSim;
       35), and with the predictive law from the original guess 14 were.
       So Estimator = esAuto uses it only for propofol with the Eleveld
       model, the predictive law and the model start - the default there.
+    - Old age and the long monitor delay (52 s at 70, 78 s at 80), which
+      the note above left unsolved, turned out not to be the estimator's
+      trouble. With OracleStart (the estimator started from, and frozen
+      at, each individual's own model - knowledge no controller has) 11
+      of 100 individuals at 80 still had an error over 5: the law was
+      asking for too much. Pole 0.7 is a time constant of 28 s, wanted
+      of a loop with 100 s of dead time in it, and the pump, which
+      cannot take drug back, answered with bursts at its limit. A slower
+      pole and a longer horizon (PredictiveBISPole 0.85,
+      PredictiveBISHorizon 36, now set for BIS; effect-site control keeps
+      0.7 and 12, being worse with them - median error 0.197 against
+      0.152 - for following its steps more slowly) and ExtraDelay set to
+      the monitor's delay. BIS to 50, 4 hours, 100 individuals, error
+      from 15 minutes, median / 90th centile / worst / runs over 5:
+                         pole 0.7, horizon 12,     pole 0.85, horizon 36,
+                         ExtraDelay 0              ExtraDelay = the delay
+        35 y, no delay   0.48  0.91   3.4  0       0.33  0.42  1.7  0
+        35 y, 21 s       0.65  1.22   3.9  0       0.35  0.45  2.0  0
+        60 y, 37 s       1.21  2.23   5.1  1       0.36  0.50  2.5  0
+        70 y, 52 s       2.48  4.64   8.8  7       0.36  0.58  2.9  0
+        80 y, 78 s       4.81 11.84  42.5 49       0.39  0.61  1.7  0
+        90 y, 120 s        -                       0.43  0.67  2.2  0
+      (neonate, 8 years, 120 kg and with opioids: 0.33 to 0.39, nothing
+      over 2.4, delay or not), and the pump's mean change of rate per
+      cycle falls from 30 to 60 ml/h to under 10. With the new pole and
+      horizon but ExtraDelay left at 0 the figures at 80 are 0.56, 1.82
+      and 3.2, so most of it is the tuning and the rest the delay term.
+      The price is a slower induction: BIS reaches 60 in a median of 4.5
+      minutes against 3.
+      What remains is the induction of a sensitive individual behind a
+      long delay: at 70 and 80 with the delay 14 of 100 pass below a BIS
+      of 35 in the first 15 minutes (lowest 11) and at 90 19 do, against
+      1 to 3 with no delay. The controller with each individual's own
+      model does not (0 of 100), so it is what is not yet known about the
+      patient when the first dose is given, not the law. Holding the
+      estimate still for the first 5 or 10 minutes did not help.
     - The Eleveld model's "with opioids" covariate is TM3Comp's Opiates
       argument, passed on by Create here.
     - The set point is Target1 for the first SwitchMinutes, Target2 for the
@@ -338,6 +374,10 @@ const
   // the predictive law's pole settings (lambda stays 0.999)
   PredictivePole = 0.7;
   PredictivePoleCount = 3;
+  // and for BIS, where a slower pole and a longer horizon are better
+  // (the note on old age in the header)
+  PredictiveBISPole = 0.85;
+  PredictiveBISHorizon = 36;
   // DefaultMaxRate: the pump's limit as a multiple of the steady rate
   MaxRateMultiple = 8;
   // Standard deviations of the Eleveld model's log-normal random effects
@@ -405,6 +445,10 @@ type
     // is far worse with pole placement or from the original guess) - and
     // the original's signals otherwise.
     Estimator: TEstimatorChoice;
+    // For measuring only: True starts the estimator from the simulated
+    // individual's own model, which no controller could know - the mark
+    // an estimator is to be judged against.
+    OracleStart: Boolean;
     PlausibleOverride: Double;   // likewise for the controller's PlausibleFactor
     // Seed = 0 seeds the noise from the clock; any other value repeats.
     constructor Create(Drug: TDrugs; Model: TModels; Weight: Double;
@@ -502,6 +546,7 @@ begin
   StartCovariance := -1;
   PlausibleOverride := -1;
   Estimator := esAuto;
+  OracleStart := False;
   if Variable = cvBIS then begin
     Target1 := 50; Target2 := 100;
     SwitchMinutes := 5000 * Pi / 60;
@@ -517,6 +562,10 @@ begin
     FCtrl.Law := clPredictive;
     FCtrl.Pole := PredictivePole;
     FCtrl.PoleCount := PredictivePoleCount;
+    if Variable = cvBIS then begin
+      FCtrl.Pole := PredictiveBISPole;
+      FCtrl.Horizon := PredictiveBISHorizon;
+    end;
   end;
   FillNoise(Seed);
   Reset;
@@ -544,6 +593,7 @@ var
   Gain: Double;
   Theta: array[0..NumParams - 1] of Double;
   i: Integer;
+  Tmp: TM3Comp;
 begin
   FY := TVMobj.Create(4, 1);
   FTime := 0;
@@ -560,7 +610,11 @@ begin
   // more drug: more concentration, less BIS
   if FVariable = cvEffectSite then FCtrl.GainSign := 1 else FCtrl.GainSign := -1;
   if StartFromModel then begin
-    ModelTheta(Theta);
+    if OracleStart then begin
+      Tmp := FModel; FModel := FPatient;
+      try ModelTheta(Theta); finally FModel := Tmp; end;
+    end else
+      ModelTheta(Theta);
     for i := 0 to NumParams - 1 do FCtrl.InitialTheta[i] := Theta[i];
     FCtrl.ScaledPivots := True;
     FCtrl.PlausibleFactor := PlausibleGainFactor;

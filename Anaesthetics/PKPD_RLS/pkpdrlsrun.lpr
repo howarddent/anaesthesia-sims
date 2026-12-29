@@ -26,7 +26,7 @@ program pkpdrlsrun;
         [--height=1.75] [--age=35] [--sex=M] [--var=bis|ce] [--target=50]
         [--target2=100] [--switch=261.8] [--noise=1] [--maxrate=]
         [--lambda=0.999] [--pole=0.7] [--poles=1] [--start=model|original]
-        [--opioids=0|1] [--priorgain=1] [--p0=] [--pkvar=0] [--pdvar=0] [--patient=1] [--est=auto|orig|filt] [--plaus=] [--cancel=0] [--measdelay=0|model|seconds] [--delay=0|auto|samples] [--law=pp|gpp] [--horizon=12] [--nu=1] [--moveweight=0.03]
+        [--opioids=0|1] [--priorgain=1] [--p0=] [--pkvar=0] [--pdvar=0] [--patient=1] [--est=auto|orig|filt] [--plaus=] [--cancel=0] [--measdelay=0|model|seconds] [--delay=auto|samples] [--oracle=0|1] [--law=pp|gpp] [--horizon=12] [--nu=1] [--moveweight=0.03]
         [--minutes=120] [--every=5] [--seed=1]
     --lambda is the estimator's forgetting factor, --pole the closed-loop
     pole and --poles how many closed-loop poles are put there (the rest are
@@ -118,6 +118,7 @@ begin
     else if SameText(Opt('law', ''), 'pp') then Sim.Controller.Law := clPolePlacement;
     Sim.PriorGainFactor := OptF('priorgain', 1);
     Sim.StartCovariance := OptF('p0', -1);
+    Sim.OracleStart := Opt('oracle', '0') = '1';
     if SameText(Opt('est', ''), 'filt') then Sim.Estimator := esFiltered
     else if SameText(Opt('est', ''), 'orig') then Sim.Estimator := esOriginal;
     Sim.Controller.DeadBand := OptF('deadband', 0);
@@ -126,7 +127,7 @@ begin
     Sim.Controller.CancelTolerance := OptF('cancel', 0);
     if SameText(Opt('measdelay', ''), 'model') then Sim.MeasurementDelay := Sim.ModelBISDelay
     else Sim.MeasurementDelay := OptF('measdelay', 0);
-    if SameText(Opt('delay', ''), 'auto') then
+    if SameText(Opt('delay', 'auto'), 'auto') then
       Sim.Controller.ExtraDelay := Round(Sim.MeasurementDelay / T_Pump)
     else Sim.Controller.ExtraDelay := Round(OptF('delay', 0));
     Sim.Controller.Horizon := Round(OptF('horizon', Sim.Controller.Horizon));
