@@ -52,7 +52,8 @@ unit uPKPDRLSMain;
     "Monitor delay" lags the measurement behind the patient (a BIS
     monitor's processing; the Eleveld model's figure is 15 + exp(0.0517
     age) seconds) and "Model delay" tells the controller how many pump
-    cycles of it to allow for (TRLSController.ExtraDelay).
+    cycles of it to allow for (TRLSController.ExtraDelay); changing
+    the first sets the second to match.
     "Cancel tolerance" belongs to pole placement: above 0 it cancels a
     pole of the estimated model against its zero when they are that close
     (TRLSController.CancelTolerance).
@@ -144,6 +145,7 @@ type
     procedure SetDefaultTargets;
     procedure SetDefaultStart;
     procedure SetDefaultTuning;
+    procedure MeasDelayChanged(Sender: TObject);
     procedure SetDefaultLaw;
     procedure SetDefaultDoses;
     procedure DrugChanged(Sender: TObject);
@@ -357,7 +359,7 @@ begin
   fseMoveWeight.Value := EnsureRange(StrToFloatDef(Opt('moveweight', ''), 0.03), 0, 100);
   fseCancel := AddFloat('Cancel tolerance', 0, 1, 0, 0.01, 3, @SettingChanged);
   fseCancel.Value := EnsureRange(StrToFloatDef(Opt('cancel', ''), 0), 0, 1);
-  fseMeasDelay := AddFloat('Monitor delay (s)', 0, 300, 0, 5, 1, @SettingChanged);
+  fseMeasDelay := AddFloat('Monitor delay (s)', 0, 300, 0, 5, 1, @MeasDelayChanged);
   seDelay := AddSpin('Model delay (cycles)', 0, MaxExtraDelay, 0, @SettingChanged);
   cbEstimator := AddCombo('Estimator fits', @RunChanged);
   cbEstimator.Items.Add('Automatic');
@@ -421,6 +423,7 @@ begin
   fsePole.Value := EnsureRange(StrToFloatDef(Opt('pole', ''), fsePole.Value), 0, 0.99);
   sePoles.Value := EnsureRange(StrToIntDef(Opt('poles', ''), sePoles.Value), 1, 5);
   fseLambda.Value := EnsureRange(StrToFloatDef(Opt('lambda', ''), fseLambda.Value), 0.9, 1);
+  seHorizon.Value := EnsureRange(StrToIntDef(Opt('horizon', ''), seHorizon.Value), 2, MaxHorizon);
   if SameText(Opt('start', ''), 'model') then cbStart.ItemIndex := 1
   else if SameText(Opt('start', ''), 'original') then cbStart.ItemIndex := 0;
   FUpdating := False;
@@ -541,10 +544,17 @@ end;
 procedure TfmMain.SetDefaultTuning;
 begin
   if cbLaw.ItemIndex = 1 then begin
-    // the predictive law's settings, the same for every drug
+    // the predictive law's settings: a slower pole and a longer horizon
+    // for BIS (uPKPDSim.pas, the note on old age)
     fseLambda.Value := 0.999;
-    fsePole.Value := 0.7;
-    sePoles.Value := 3;
+    sePoles.Value := PredictivePoleCount;
+    if cbVariable.Items[cbVariable.ItemIndex] = 'BIS' then begin
+      fsePole.Value := PredictiveBISPole;
+      seHorizon.Value := PredictiveBISHorizon;
+    end else begin
+      fsePole.Value := PredictivePole;
+      seHorizon.Value := 12;
+    end;
   end
   else if (SelectedDrug = Propofol) and (SelectedModel = Eleveld) and
      (cbVariable.Items[cbVariable.ItemIndex] <> 'BIS') then begin
@@ -617,6 +627,14 @@ begin
     end;
   end;
   NewRun;
+end;
+
+// The controller is told of the monitor's delay, to the nearest pump
+// cycle; "Model delay" can then be changed to see what a wrong figure does.
+procedure TfmMain.MeasDelayChanged(Sender: TObject);
+begin
+  seDelay.Value := Min(MaxExtraDelay, Round(fseMeasDelay.Value / T_Pump));
+  SettingChanged(Sender);
 end;
 
 procedure TfmMain.SettingChanged(Sender: TObject);
@@ -715,7 +733,7 @@ begin
   else if not FDelayOptDone then
     fseMeasDelay.Value := EnsureRange(StrToFloatDef(Opt('measdelay', ''), 0), 0, 300);
   if not FDelayOptDone then begin
-    if SameText(Opt('delay', ''), 'auto') then
+    if SameText(Opt('delay', 'auto'), 'auto') then
       seDelay.Value := Min(MaxExtraDelay, Round(fseMeasDelay.Value / T_Pump))
     else seDelay.Value := EnsureRange(StrToIntDef(Opt('delay', ''), 0), 0, MaxExtraDelay);
     FDelayOptDone := True;
