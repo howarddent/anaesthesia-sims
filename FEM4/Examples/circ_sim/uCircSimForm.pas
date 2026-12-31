@@ -49,7 +49,7 @@ unit uCircSimForm;
                       carotid-femoral     carotid-radial    root mmHg
                       published  model    published  model  (coupled)
       child 7            4.8     4.84        7.3     7.21     96/50
-      adult 40           6.9     6.91        9.7     9.68    120/71
+      adult 40           6.9     6.83        9.7     9.62    113/60
       aged 80           10.9    10.87       11.3    11.29    139/59
       aged 80, grade II/III hypertension
                         14.0    13.95        none   13.25    162/76
@@ -62,7 +62,9 @@ unit uCircSimForm;
   size, stroke volume factor and bed compliance beside them are my
   round typical values, not from those papers. The resistances put the
   coupled mean pressure near my round 72, 98 and 118 mmHg (73, 98, 117);
-  the adult's is the ventricle model's own. The wall viscosity is left
+  the adult's is 1.0 mmHg s/mL (mean 86; with the ventricle model's
+  own 1.147 it was 120/71, 6.91 and 9.68, and the elastances are not
+  refitted). The wall viscosity is left
   at 5 ms for all. The child's velocities are not refitted closer: at
   that size the foot-to-foot figure jumps by about 0.1 m/s between
   neighbouring factors. The fit holds for the normal ventricle at
@@ -152,7 +154,7 @@ const
   { Stiff and Other fitted to the velocities in the header; the rest assumed }
   Presets: array[0..3] of TPreset = (
     (Name: 'child, 7 years'; Size: 0.70; Flow: 0.55; RTot: 1.46; Stiff: 0.31; Other: 0.39; CPer: 0.4; Tau: 5),
-    (Name: 'adult, 40 years'; Size: 1; Flow: 1; RTot: 1.147; Stiff: 0.90; Other: 1.05; CPer: 0.8; Tau: 5),
+    (Name: 'adult, 40 years'; Size: 1; Flow: 1; RTot: 1.0; Stiff: 0.90; Other: 1.05; CPer: 0.8; Tau: 5),
     (Name: 'elderly, 80 years'; Size: 1; Flow: 0.9; RTot: 1.37; Stiff: 3.92; Other: 1.78; CPer: 0.6; Tau: 5),
     (Name: 'elderly, 80 years, hypertensive'; Size: 1; Flow: 0.9; RTot: 1.82; Stiff: 7.9; Other: 2.6; CPer: 0.6; Tau: 5));
 
@@ -260,7 +262,7 @@ begin
   seFlow.Hint := 'Multiplies the ventricle''s valve flow before it enters the arteries';
   seFlow.ShowHint := True;
   AddLabel(pnlRow2, 'peripheral resistance, mmHg s/mL');
-  seRTot := FloatSpin(pnlRow2, 0.3, 4, 0.01, 1.147, 3, 75);
+  seRTot := FloatSpin(pnlRow2, 0.3, 4, 0.01, 1.0, 3, 75);
   seRTot.Hint := 'Total resistance of the arterial beds, typical of the age. Mean pressure is this times the cardiac output';
   seRTot.ShowHint := True;
   AddLabel(pnlRow2, 'vascular resistance x');

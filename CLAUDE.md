@@ -1615,7 +1615,9 @@ Compute for both.
   - T0 65, x0.6: 62.2, 51, 4.35, 71/29, 9.9
 - **Presets refitted coupled** (R, aortic x, other x -> cf, cr m/s; root;
   SV at the valve): child 1.46, 0.31, 0.39 -> 4.84, 7.21; 96/50; 76.4.
-  Adult 1.147, 0.90, 1.05 -> 6.91, 9.68; 120/71; 70.6. Aged 80 1.37,
+  Adult 1.0 (set by the user 2026-11-25; elastances not refitted), 0.90,
+  1.05 -> 6.83, 9.62; 113/60, mean 86; 73.0, 5.11 L/min (it was 1.147 ->
+  6.91, 9.68; 120/71; 70.6). Aged 80 1.37,
   3.92, 1.78 -> 10.87, 11.29; 139/59; 67.4. Hypertensive 1.82, 7.9, 2.6
   -> 13.95, 13.25; 162/76; 60.8. The coupled ventricle ejects less into
   a stiff aorta, so the elderly pulse pressures are no longer double.
