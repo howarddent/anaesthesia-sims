@@ -254,6 +254,10 @@ type
     DeadBand: Double;
     // D at Reset for the two b's is InitialCovariance times this (1).
     CovarianceBScale: Double;
+    // No update of the estimate for this many samples after Reset (0):
+    // for an induction dose, whose effect on the BIS is far from the
+    // small-signal response the model describes.
+    HoldSamples: Integer;
     // The predictive law's settings (see the header)
     Law: TControlLaw;          // clPolePlacement
     Horizon: Integer;          // N2, samples ahead the cost runs to (12)
@@ -388,6 +392,7 @@ begin
   FilteredEstimator := False;
   DeadBand := 0;
   CovarianceBScale := 1;
+  HoldSamples := 0;
   Law := clPolePlacement;
   Horizon := 12;
   ControlHorizon := 1;
@@ -502,6 +507,10 @@ begin
       FYf[i] := FY.Prev(0) / C1;
       FDuf[i] := 0;
     end;
+    // ... until the rate that has just run, which is a move from nothing
+    // (an induction dose starts with the run; without this its start was
+    // never seen and its end looked like a fall from a steady rate)
+    FDuf[0] := FU.Prev(0);
     FPredReady := True;
     Exit;
   end;
@@ -699,7 +708,7 @@ begin
     for i := 1 to Nb - Tau + 1 do FX[Na + i - 1, 0] := FDuf[i + Tau - UShift + XDelay];
     FEpsilon := FYf[0] - FYf[1] - MatMult(FX.Transpose, FTheta)[0, 0];
     FE.NewValue(FEpsilon);
-    FTuned := Abs(FEpsilon) < DeadBand;
+    FTuned := (Abs(FEpsilon) < DeadBand) or (FNumSamples <= HoldSamples);
   end else begin
     for i := 1 to Na do FX[i - 1, 0] := FY.Prev(i);
     for i := 1 to Nb - Tau + 1 do FX[Na + i - 1, 0] := FU.Prev(i + Tau - UShift + XDelay);
@@ -708,7 +717,7 @@ begin
     FE.NewValue(FEpsilon);
 
     // tuned while the error is under 1/DeadZone of the output (0.5 %)
-    FTuned := DeadZone * Abs(FEpsilon) < FY.Prev(0);
+    FTuned := (DeadZone * Abs(FEpsilon) < FY.Prev(0)) or (FNumSamples <= HoldSamples);
   end;
   if not FTuned then begin
     FTrace := 0;

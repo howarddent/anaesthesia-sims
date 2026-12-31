@@ -26,7 +26,7 @@ program pkpdrlsrun;
         [--height=1.75] [--age=35] [--sex=M] [--var=bis|ce] [--target=50]
         [--target2=100] [--switch=261.8] [--noise=1] [--maxrate=]
         [--lambda=0.999] [--pole=0.7] [--poles=1] [--start=model|original]
-        [--opioids=0|1] [--priorgain=1] [--p0=] [--pkvar=0] [--pdvar=0] [--patient=1] [--est=auto|orig|filt] [--plaus=] [--cancel=0] [--measdelay=0|model|seconds] [--delay=auto|samples] [--oracle=0|1] [--law=pp|gpp] [--horizon=12] [--nu=1] [--moveweight=0.03]
+        [--opioids=0|1] [--priorgain=1] [--p0=] [--pkvar=0] [--pdvar=0] [--patient=1] [--est=auto|orig|filt] [--plaus=] [--cancel=0] [--measdelay=0|model|seconds] [--delay=auto|samples] [--oracle=0|1] [--caution=] [--ramp=0] [--induct=none|fast|medium|slow|seconds] [--inductdose=] [--inductfactor=1] [--inductstop=0.25] [--lockout=10] [--law=pp|gpp] [--horizon=12] [--nu=1] [--moveweight=0.03]
         [--minutes=120] [--every=5] [--seed=1]
     --lambda is the estimator's forgetting factor, --pole the closed-loop
     pole and --poles how many closed-loop poles are put there (the rest are
@@ -117,12 +117,24 @@ begin
     if SameText(Opt('law', ''), 'gpp') then Sim.Controller.Law := clPredictive
     else if SameText(Opt('law', ''), 'pp') then Sim.Controller.Law := clPolePlacement;
     Sim.PriorGainFactor := OptF('priorgain', 1);
+    Sim.CautiousGain := OptF('caution', Sim.CautiousGain);
     Sim.StartCovariance := OptF('p0', -1);
     Sim.OracleStart := Opt('oracle', '0') = '1';
+    Sim.InductionRampMinutes := OptF('ramp', Sim.InductionRampMinutes);
+    if SameText(Opt('induct', ''), 'fast') then Sim.InductionSeconds := InductionFast
+    else if SameText(Opt('induct', ''), 'medium') then Sim.InductionSeconds := InductionMedium
+    else if SameText(Opt('induct', ''), 'slow') then Sim.InductionSeconds := InductionSlow
+    else if SameText(Opt('induct', ''), 'none') then Sim.InductionSeconds := 0
+    else Sim.InductionSeconds := OptF('induct', Sim.InductionSeconds);
+    Sim.InductionDose := OptF('inductdose', 0);
+    Sim.InductionDoseFactor := OptF('inductfactor', 1);
+    Sim.InductionHoldMinutes := OptF('inducthold', Sim.InductionHoldMinutes);
+    Sim.InductionStopFraction := OptF('inductstop', Sim.InductionStopFraction);
+    Sim.DeepLockout := OptF('lockout', Sim.DeepLockout);
     if SameText(Opt('est', ''), 'filt') then Sim.Estimator := esFiltered
     else if SameText(Opt('est', ''), 'orig') then Sim.Estimator := esOriginal;
     Sim.Controller.DeadBand := OptF('deadband', 0);
-    Sim.Controller.CovarianceBScale := OptF('p0b', 1);
+    Sim.BCovarianceFactor := OptF('p0b', 1);
     Sim.PlausibleOverride := OptF('plaus', -1);
     Sim.Controller.CancelTolerance := OptF('cancel', 0);
     if SameText(Opt('measdelay', ''), 'model') then Sim.MeasurementDelay := Sim.ModelBISDelay
@@ -152,6 +164,8 @@ begin
       WriteLn(Format('V1 %.4g V2 %.4g V3 %.4g l; k10 %.4g k12 %.4g k13 %.4g k21 %.4g k31 %.4g ke0 %.4g /min',
         [V1, V2, V3, k10, k12, k13, k21, k31, ke0]));
     WriteLn(Format('pump limit %.4g ml/h', [Sim.MaxRate]));
+    if Sim.InductionSeconds > 0 then
+      WriteLn(Format('induction dose %.4g %s over %.4g s', [Sim.InductionDoseInUse, Sim.DoseUnits, Sim.InductionSeconds]));
     if (Sim.MeasurementDelay > 0) or (Sim.Controller.ExtraDelay > 0) then
       WriteLn(Format('measurement delay %.1f s; controller allows %d extra samples',
         [Sim.MeasurementDelay, Sim.Controller.ExtraDelay]));

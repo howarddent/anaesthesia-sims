@@ -49,6 +49,10 @@ unit uPKPDRLSMain;
     picks which), while the controller still starts from the typical one.
     "Estimator fits" chooses what the model is fitted to
     (TRLSController.FilteredEstimator; "Automatic" is TPKPDSim's esAuto).
+    "Induction" has the pump give an induction dose at the start of a
+    run, over 45, 60 or 90 seconds, before the controller takes over
+    (TPKPDSim.InductionSeconds); "Controller only" leaves it all to the
+    controller, which is slower and overshoots less.
     "Monitor delay" lags the measurement behind the patient (a BIS
     monitor's processing; the Eleveld model's figure is 15 + exp(0.0517
     age) seconds) and "Model delay" tells the controller how many pump
@@ -68,6 +72,9 @@ unit uPKPDRLSMain;
                       "Pump" below (infusion rate on Y1, total dose on Y2).
                       Start/Stop runs it; the original's timer handler is
                       TPKPDSim.Step.
+      Induction doses - a table of the induction dose in mg/kg at the
+                      three speeds for standard patients and the one set
+                      on the left (FillDoseTable)
       Bolus         - the original's Execute button: the analytic response
                       to a bolus over 20 minutes, the four compartments and
                       for propofol the BIS (which the original took from
@@ -81,7 +88,7 @@ unit uPKPDRLSMain;
     Command line: --snapshot=<prefix> runs --minutes (default 120) of the
     simulation at once, saves <prefix>_patient.png, _pump.png, _bolus.png
     and _symbols.png, prints the status text and exits. --drug=, --model=,
-    --var=bis|ce, --lambda=, --pole=, --poles=, --law=pp|gpp, --horizon=, --moveweight=, --weight=, --height=, --age=, --opioids=0|1, --cancel=, --measdelay=model|seconds, --pkvar=, --patient=, --est=auto|orig|filt, --delay=auto|cycles,
+    --var=bis|ce, --lambda=, --pole=, --poles=, --law=pp|gpp, --horizon=, --moveweight=, --weight=, --height=, --age=, --opioids=0|1, --cancel=, --measdelay=model|seconds, --pkvar=, --patient=, --est=auto|orig|filt, --induct=none|fast|medium|slow, --delay=auto|cycles,
     --start=model|original, --scroll=0|1|2 (the
     time axis choice) and --seed= choose
     the run (seed 0, the default with no
@@ -95,7 +102,7 @@ interface
 
 uses
   Classes, SysUtils, Math, Forms, Controls, Graphics, Dialogs, StdCtrls,
-  ExtCtrls, ComCtrls, Spin,
+  ExtCtrls, ComCtrls, Spin, Grids,
   newVM, uBodyStats, uModel3Comp, uRLSControl, uPKPDSim, uVMPlot2D;
 
 type
@@ -116,7 +123,7 @@ type
     procedure Timer1Timer(Sender: TObject);
     procedure pnlPlotsResize(Sender: TObject);
   private
-    cbDrug, cbModel, cbSex, cbVariable, cbScroll, cbStart, cbLaw, cbEstimator: TComboBox;
+    cbDrug, cbModel, cbSex, cbVariable, cbScroll, cbStart, cbLaw, cbEstimator, cbInduction: TComboBox;
     seSpeed, sePoles, seHorizon, seDelay, sePatient: TSpinEdit;
     fseWeight, fseAge, fseHeight, fseTarget1, fseTarget2, fseSwitch, fseNoise, fseMaxRate,
       fsePole, fseLambda, fseMoveWeight, fseCancel, fseMeasDelay, fseVariability, fseBolus: TFloatSpinEdit;
@@ -127,6 +134,8 @@ type
     FSim: TPKPDSim;
     FUpdating: Boolean;
     FSeed: Integer;
+    tsDoses: TTabSheet;
+    FDoseGrid: TStringGrid;
     FNextY: Integer;
     FSnapshot: string;
     FDelayOptDone: Boolean;
@@ -145,6 +154,11 @@ type
     procedure SetDefaultTargets;
     procedure SetDefaultStart;
     procedure SetDefaultTuning;
+    procedure DoseRow(ARow: Integer; const AName: string; W, H, Age: Double;
+      ASex: TSex; Opiates: Boolean; Target, Delay: Double);
+    procedure FillDoseTable;
+    procedure CurrentDoseRow;
+    procedure SetDefaultInduction;
     procedure MeasDelayChanged(Sender: TObject);
     procedure SetDefaultLaw;
     procedure SetDefaultDoses;
@@ -361,6 +375,12 @@ begin
   fseCancel.Value := EnsureRange(StrToFloatDef(Opt('cancel', ''), 0), 0, 1);
   fseMeasDelay := AddFloat('Monitor delay (s)', 0, 300, 0, 5, 1, @MeasDelayChanged);
   seDelay := AddSpin('Model delay (cycles)', 0, MaxExtraDelay, 0, @SettingChanged);
+  cbInduction := AddCombo('Induction', @RunChanged);
+  cbInduction.Items.Add('Controller only');
+  cbInduction.Items.Add('Fast (dose over 45 s)');
+  cbInduction.Items.Add('Medium (60 s)');
+  cbInduction.Items.Add('Slow (90 s)');
+  cbInduction.ItemIndex := 0;
   cbEstimator := AddCombo('Estimator fits', @RunChanged);
   cbEstimator.Items.Add('Automatic');
   cbEstimator.Items.Add('Signals (original)');
@@ -402,6 +422,30 @@ begin
   FPatient.Align := alTop;
   FPump := NewPlot(pnlPlots);
   FPump.Align := alClient;
+  // the induction doses, as a table (FillDoseTable)
+  tsDoses := pcMain.AddTabSheet;
+  tsDoses.Caption := 'Induction doses';
+  with TLabel.Create(Self) do begin
+    Parent := tsDoses;
+    Align := alBottom;
+    BorderSpacing.Around := 8;
+    WordWrap := True;
+    Caption := 'Propofol (Eleveld model), BIS control. The dose is the bolus that takes the ' +
+      'typical patient''s effect site just to the concentration for the target BIS; fast, ' +
+      'medium and slow give it over 45, 60 and 90 s, at no more than 1200 ml/h. On slow the ' +
+      'rest is withheld once the measured BIS is a quarter of the way to the target, so less ' +
+      'is given. Times are for the typical patient with no measurement noise, read at the ' +
+      '10 s pump cycle; the standard patients have a BIS target of 50 and no monitor delay, ' +
+      'the first row the settings on the left.';
+  end;
+  FDoseGrid := TStringGrid.Create(Self);
+  FDoseGrid.Parent := tsDoses;
+  FDoseGrid.Align := alClient;
+  FDoseGrid.BorderSpacing.Around := 8;
+  FDoseGrid.FixedCols := 1;
+  FDoseGrid.FixedRows := 1;
+  FDoseGrid.Options := FDoseGrid.Options - [goEditing] + [goColSizing];
+  FillDoseTable;
   FBolus := NewPlot(tsBolus);
   FBolus.Align := alClient;
   FSymbols := NewPlot(tsSymbols);
@@ -418,7 +462,12 @@ begin
   if SameText(Opt('law', ''), 'gpp') then cbLaw.ItemIndex := 1
   else if SameText(Opt('law', ''), 'pp') then cbLaw.ItemIndex := 0;
   SetDefaultStart;
+  SetDefaultInduction;
   if cbLaw.ItemIndex = 1 then cbStart.ItemIndex := 1;
+  if SameText(Opt('induct', ''), 'none') then cbInduction.ItemIndex := 0
+  else if SameText(Opt('induct', ''), 'fast') then cbInduction.ItemIndex := 1
+  else if SameText(Opt('induct', ''), 'medium') then cbInduction.ItemIndex := 2
+  else if SameText(Opt('induct', ''), 'slow') then cbInduction.ItemIndex := 3;
   SetDefaultTuning;
   fsePole.Value := EnsureRange(StrToFloatDef(Opt('pole', ''), fsePole.Value), 0, 0.99);
   sePoles.Value := EnsureRange(StrToIntDef(Opt('poles', ''), sePoles.Value), 1, 5);
@@ -510,6 +559,101 @@ end;
 
 // The estimator starts from the patient's own model for propofol with the
 // Eleveld model, and from the original's fixed guess for the rest.
+// An induction dose (medium) for propofol with the Eleveld model, where
+// it has been measured; the controller alone for the rest.
+procedure TfmMain.SetDefaultInduction;
+begin
+  if (SelectedDrug = Propofol) and (SelectedModel = Eleveld) then cbInduction.ItemIndex := 2
+  else cbInduction.ItemIndex := 0;
+end;
+
+// One row of the induction-dose table: the typical patient of that
+// weight, height, age and sex run three times with no noise, once for
+// each induction speed.
+procedure TfmMain.DoseRow(ARow: Integer; const AName: string; W, H, Age: Double;
+  ASex: TSex; Opiates: Boolean; Target, Delay: Double);
+const
+  Speeds: array[0..2] of Double = (InductionFast, InductionMedium, InductionSlow);
+var
+  Sim: TPKPDSim;
+  k, i: Integer;
+  T60: Double;
+begin
+  FDoseGrid.Cells[0, ARow] := AName;
+  FDoseGrid.Cells[1, ARow] := Format('%.4g', [W]);
+  for k := 2 to FDoseGrid.ColCount - 1 do FDoseGrid.Cells[k, ARow] := '-';
+  for k := 0 to 2 do
+    try
+      Sim := TPKPDSim.Create(Propofol, Eleveld, W, H, Age, ASex, cvBIS, 1, Opiates);
+      try
+        Sim.Target1 := Target;
+        Sim.NoiseSD := 0;
+        Sim.MaxRate := Sim.DefaultMaxRate;
+        Sim.MeasurementDelay := Delay;
+        Sim.Controller.ExtraDelay := Min(MaxExtraDelay, Round(Delay / T_Pump));
+        Sim.InductionSeconds := Speeds[k];
+        Sim.Reset;
+        T60 := -1;
+        for i := 1 to Round(600 / T_Pump) do begin
+          Sim.Step;
+          if (T60 < 0) and (Sim.TrueValue <= 60) then T60 := Sim.Time;
+        end;
+        if k = 0 then FDoseGrid.Cells[2, ARow] := Format('%.1f', [Sim.InductionDoseInUse]);
+        FDoseGrid.Cells[3 + k, ARow] := Format('%.2f', [Sim.InductionGiven / W]);
+        if T60 >= 0 then FDoseGrid.Cells[6 + k, ARow] := Format('%.0f', [T60])
+        else FDoseGrid.Cells[6 + k, ARow] := '> 600';
+      finally
+        Sim.Free;
+      end;
+    except
+      // a patient the model will not take: the row stays at '-'
+    end;
+end;
+
+procedure TfmMain.FillDoseTable;
+const
+  Heads: array[0..8] of string = ('Patient', 'Weight (kg)', 'Dose planned (mg)',
+    'Fast (45 s) mg/kg', 'Medium (60 s) mg/kg', 'Slow (90 s) mg/kg',
+    'To BIS 60, fast (s)', 'medium (s)', 'slow (s)');
+  Names: array[0..7] of string = ('Neonate', '1 year', '8 years', '35 years',
+    '35 years, 120 kg', '50 years', '70 years', '80 years');
+  Pts: array[0..7, 0..2] of Double = ((3.5, 0.5, 0), (10, 0.76, 1), (26, 1.28, 8),
+    (75, 1.75, 35), (120, 1.70, 35), (75, 1.75, 50), (75, 1.75, 70), (75, 1.75, 80));
+var
+  i: Integer;
+begin
+  FDoseGrid.ColCount := Length(Heads);
+  FDoseGrid.RowCount := Length(Names) + 2;
+  for i := 0 to High(Heads) do begin
+    FDoseGrid.Cells[i, 0] := Heads[i];
+    FDoseGrid.ColWidths[i] := 135;
+  end;
+  FDoseGrid.ColWidths[0] := 200;
+  FDoseGrid.Cells[0, 1] := 'The patient on the left';
+  for i := 0 to High(Names) do
+    DoseRow(i + 2, Names[i] + ', male', Pts[i, 0], Pts[i, 1], Pts[i, 2], Male, False, 50, 0);
+end;
+
+// The table's first row follows the patient, target and monitor delay set
+// on the left (propofol with the Eleveld model under BIS control only).
+procedure TfmMain.CurrentDoseRow;
+var
+  k: Integer;
+  ASex: TSex;
+begin
+  if FDoseGrid = nil then Exit;
+  if (SelectedDrug = Propofol) and (SelectedModel = Eleveld) and (FSim <> nil) and
+     (FSim.Variable = cvBIS) then begin
+    if cbSex.ItemIndex = 1 then ASex := Female else ASex := Male;
+    DoseRow(1, 'The patient on the left', fseWeight.Value, fseHeight.Value, fseAge.Value,
+      ASex, chkOpioids.Checked, fseTarget1.Value, fseMeasDelay.Value);
+  end else begin
+    FDoseGrid.Cells[0, 1] := 'The patient on the left';
+    FDoseGrid.Cells[1, 1] := Format('%.4g', [fseWeight.Value]);
+    for k := 2 to FDoseGrid.ColCount - 1 do FDoseGrid.Cells[k, 1] := 'n/a';
+  end;
+end;
+
 procedure TfmMain.SetDefaultStart;
 begin
   if (SelectedDrug = Propofol) and (SelectedModel = Eleveld) then cbStart.ItemIndex := 1
@@ -594,6 +738,7 @@ begin
     SetDefaultTargets;
     SetDefaultLaw;
     SetDefaultStart;
+    SetDefaultInduction;
     if cbLaw.ItemIndex = 1 then cbStart.ItemIndex := 1;
     SetDefaultTuning;
   finally
@@ -617,6 +762,7 @@ begin
       else if Sender = cbModel then begin
         SetDefaultLaw;
         SetDefaultStart;
+        SetDefaultInduction;
         if cbLaw.ItemIndex = 1 then cbStart.ItemIndex := 1;
         SetDefaultTuning;
         SetDefaultDoses;
@@ -695,6 +841,13 @@ begin
   FSim.Controller.CancelTolerance := fseCancel.Value;
   FSim.MeasurementDelay := fseMeasDelay.Value;
   FSim.Estimator := TEstimatorChoice(cbEstimator.ItemIndex);
+  case cbInduction.ItemIndex of
+    1: FSim.InductionSeconds := InductionFast;
+    2: FSim.InductionSeconds := InductionMedium;
+    3: FSim.InductionSeconds := InductionSlow;
+  else
+    FSim.InductionSeconds := 0;
+  end;
   FSim.Controller.ExtraDelay := seDelay.Value;
 end;
 
@@ -748,6 +901,7 @@ begin
   SetupPlots;
   ShowStatus;
   DrawBolus;
+  CurrentDoseRow;
 end;
 
 procedure TfmMain.SetupPlots;
@@ -962,6 +1116,7 @@ begin
   OK := FSymbols.SaveToPNG(FSnapshot + '_symbols.png') and OK;
   try
     Memo1.Lines.SaveToFile(FSnapshot + '.txt');
+  FDoseGrid.SaveToCSVFile(FSnapshot + '_doses.csv');
     WriteLn(Memo1.Lines.Text);
     if not OK then WriteLn('A chart could not be saved');
   except
