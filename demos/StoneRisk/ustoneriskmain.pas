@@ -297,7 +297,7 @@ begin
   FMemo.ReadOnly := True;
   FMemo.ScrollBars := ssAutoVertical;
   FMemo.WordWrap := True;
-  FMemo.Font.Name := 'Monospace';
+  FMemo.Font.Name := {$IFDEF DARWIN}'Menlo'{$ELSE}'Monospace'{$ENDIF};
 
   Tab := FPages.AddTabSheet;
   Tab.Caption := 'Evidence and assumptions';
@@ -307,7 +307,7 @@ begin
   FEvidence.ReadOnly := True;
   FEvidence.ScrollBars := ssAutoBoth;
   FEvidence.WordWrap := False;
-  FEvidence.Font.Name := 'Monospace';
+  FEvidence.Font.Name := {$IFDEF DARWIN}'Menlo'{$ELSE}'Monospace'{$ENDIF};
   FEvidence.Lines.Add(DemoNotice);
   FEvidence.Lines.Add('');
   for i := 0 to High(EvidenceText) do

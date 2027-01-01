@@ -170,6 +170,11 @@ var
   Cath: TCatheter;
   i: Integer;
 begin
+  {$IFDEF DARWIN}
+  //the .lfm's 'Monospace' is a fontconfig alias on Linux; macOS has no
+  //font of that name and falls back to a proportional one
+  memo.Font.Name := 'Menlo';
+  {$ENDIF}
   FUpdating := True;
   cbCannula.Items.Clear;
   cbCannula.Items.Add('Custom');
