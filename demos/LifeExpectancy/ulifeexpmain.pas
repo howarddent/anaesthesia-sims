@@ -149,6 +149,11 @@ var
   i, k: Integer;
   Arg: string;
 begin
+  {$IFDEF DARWIN}
+  //the .lfm's 'Monospace' is a fontconfig alias on Linux; macOS has no
+  //font of that name and falls back to a proportional one
+  memResults.Font.Name := 'Menlo';
+  {$ENDIF}
   FPlot := TVMPlot2D.Create(Self);
   FPlot.Parent := pnlPlot;
   FPlot.Align := alClient;

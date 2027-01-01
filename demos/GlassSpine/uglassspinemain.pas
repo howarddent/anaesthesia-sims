@@ -389,7 +389,7 @@ begin
   mmInfo.AnchorSideBottom.Control := lblStatus;
   mmInfo.ReadOnly := True;
   mmInfo.ScrollBars := ssAutoVertical;
-  mmInfo.Font.Name := 'Monospace';
+  mmInfo.Font.Name := {$IFDEF DARWIN}'Menlo'{$ELSE}'Monospace'{$ENDIF};
   mmInfo.Font.Size := 9;
 end;
 
